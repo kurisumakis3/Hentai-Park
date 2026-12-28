@@ -63,8 +63,9 @@
     "No production code or shared registry changes."
   ],
   "conflicts": [],
-  "commit_sha": null,
-  "pr_url": null,
-  "next_action": "No adapter change proposed. Reopen if a sanitized reproducible ordinary-parser regression becomes available."
+  "commit_sha": "4b8b8827d2163c06831f8c6b3e1efd2313114fda",
+  "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/1",
+  "next_action": "No adapter change proposed. Reopen if a sanitized reproducible ordinary-parser regression becomes available.",
+  "commit_sha_role": "Immutable evidence-report commit before adding PR coordinates; not an implementation change."
 }
 ```
