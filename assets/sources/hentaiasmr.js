@@ -29,7 +29,7 @@
       ru: {'中文配音与汉化同人音声，支持多轨字幕': 'Китайские и переведённые додзин-аудио с субтитрами для дорожек', '乙女向': 'Отомэ', '时长最长': 'Самые длинные', '浏览': 'Обзор', '播放量': 'Просмотры', '随机': 'Случайно'},
       ar: {'中文配音与汉化同人音声，支持多轨字幕': 'أعمال صوتية صينية ومترجمة مع ترجمة للمقاطع المتعددة', '乙女向': 'أوتومي', '时长最长': 'الأطول', '浏览': 'تصفح', '播放量': 'المشاهدات', '随机': 'عشوائي'},
     },
-    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.7', minAppVersion: '0.13.6',
+    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.8', minAppVersion: '0.13.6',
     type: 'voice', category: 'asmr', color: '#765A80',
     description: '中文配音与汉化同人音声，支持多轨字幕',
     homepage: BASE, domains: ['hentaiasmr.moe'], network: {mode: 'auto', vpnHint: true},
@@ -165,8 +165,8 @@
           try { return JSON.parse(value[1]); } catch (_) { throw Park.error('PARSE', '媒体数据无效'); }
         });
         if (!files.length) throw Park.error('PARSE', '媒体数据无效');
-        // 单曲播放器有时只有空占位。保留站点详情，由目录报告缺少播放地址。
-        if (pageTitle && blocks.length === 1 && files.length === 1 && files[0] === '') continue;
+        // 已命名页面的空占位不应遮蔽同页的有效音轨；全空时仍由目录报告没有可播放内容。
+        if (pageTitle && files.length === 1 && files[0] === '') continue;
         const source = this.safeMedia(files[0], ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
         const captions = files.slice(1).map(file => this.safeMedia(file, ['vtt', 'srt', 'lrc']));
         const foundTitle = /\btitle\s*:\s*("(?:\\.|[^"\\])*")/.exec(block);
