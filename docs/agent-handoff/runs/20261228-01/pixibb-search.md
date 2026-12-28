@@ -70,7 +70,8 @@ The old Android report covers a different build. On the pinned fork, nine synthe
   ],
   "conflicts": [],
   "commit_sha": "e9df6b43783740a534580d86b00b71020ef22a54",
-  "pr_url": null,
-  "next_action": "Only revisit if new, non-sensitive evidence reproduces a specific ordinary search failure; an access restriction or server outage alone is not a parser regression."
+  "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/4",
+  "next_action": "Only revisit if new, non-sensitive evidence reproduces a specific ordinary search failure; an access restriction or server outage alone is not a parser regression.",
+  "report_snapshot_sha": "f73640fc820ea9c61e8fb3dcae223312f6785c3d"
 }
 ```
