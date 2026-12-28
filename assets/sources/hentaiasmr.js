@@ -165,8 +165,9 @@
           try { return JSON.parse(value[1]); } catch (_) { throw Park.error('PARSE', '媒体数据无效'); }
         });
         if (!files.length) throw Park.error('PARSE', '媒体数据无效');
-        // 已命名页面的空占位不应遮蔽同页的有效音轨；全空时仍由目录报告没有可播放内容。
-        if (pageTitle && files.length === 1 && files[0] === '') continue;
+        // 保留单曲空占位的兼容处理。多轨时只跳过仅含空 file 字段的占位。
+        if (pageTitle && files.length === 1 && files[0] === '' &&
+            (blocks.length === 1 || /^\s*file\s*:\s*""\s*(?:,\s*)?$/.test(block))) continue;
         const source = this.safeMedia(files[0], ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
         const captions = files.slice(1).map(file => this.safeMedia(file, ['vtt', 'srt', 'lrc']));
         const foundTitle = /\btitle\s*:\s*("(?:\\.|[^"\\])*")/.exec(block);
