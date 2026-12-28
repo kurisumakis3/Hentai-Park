@@ -221,7 +221,7 @@ extension View {
       try Task.checkCancellation()
       guard self.view === view, !view.isLoading, view.url == url, document == generation,
             session.active(), canResume else { throw CancellationError() }
-      let ready = try await view.evaluateJavaScript(script, in: nil, in: .defaultClient)
+      let ready = try await view.evaluateJavaScript(script, in: nil, contentWorld: .defaultClient)
       guard ready as? Bool == true else { throw VerificationState.pending }
       let cookies: [HTTPCookie] = await withCheckedContinuation { done in
         jar.getAllCookies { done.resume(returning: $0) }
@@ -233,7 +233,7 @@ extension View {
       stable = available
       if !stable { try await Task.sleep(nanoseconds: 200_000_000) }
     }
-    let userAgent = try await view.evaluateJavaScript("navigator.userAgent", in: nil, in: .defaultClient)
+    let userAgent = try await view.evaluateJavaScript("navigator.userAgent", in: nil, contentWorld: .defaultClient)
     guard let userAgent = userAgent as? String, self.view === view, !view.isLoading, view.url == url,
           document == generation, session.active(), canResume
     else { throw SiteReadError.malformed }
