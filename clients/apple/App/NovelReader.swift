@@ -271,6 +271,16 @@ private enum NovelNotePanel: String, Identifiable {
   @Environment(\.colorScheme) private var colors
   @Environment(\.scenePhase) private var phase
   @Environment(\.privacyObscured) private var obscured
+  #if os(macOS)
+  @Environment(\.desktopReaderWindowActions) private var desktopReaderWindowActions
+  @State private var nativeCloseToken = UUID()
+  @State private var nativeCloseAttempt: UUID?
+  // Keep a detached reader's failed offset independent of unrelated load, style
+  // or speech feedback. Nothing in this transient state is written in private mode.
+  @State private var windowPositionFailure: NovelFailure?
+
+  static func finishPendingDesktopPositions() async { await NovelPositionQueue.drainTails() }
+  #endif
 
   private var title: String {
     work.chapters.first(where: { $0.id == key.chapterId })?.title ?? work.title
@@ -348,6 +358,9 @@ private enum NovelNotePanel: String, Identifiable {
       display.set(false)
       autoScroll=false
       positions.visible = false
+      #if os(macOS)
+      desktopReaderWindowActions?.registerNovel(nativeCloseToken, nil)
+      #endif
       pending?.cancel()
       if navigationAnchor?.key == key { navigationAnchor = nil }
       speech.stop()
@@ -355,6 +368,19 @@ private enum NovelNotePanel: String, Identifiable {
     .onAppear {
       positions.visible = true
       positions.active = phase == .active && !obscured
+      #if os(macOS)
+      if let desktopReaderWindowActions {
+        let owner = UUID()
+        nativeCloseToken = owner
+        nativeCloseAttempt = nil
+        returning = false
+        desktopReaderWindowActions.registerNovel(owner, DesktopNovelWindowHandler(
+          close: { leaveWindow($0, owner: owner) }, position: {
+            if writing { return .writing }
+            return windowPositionFailure == nil ? .idle : .failed
+          }))
+      }
+      #endif
       display.set(holdingDisplay)
     }
     .onChange(of: phase == .active && !obscured) { positions.active = $0 }
@@ -456,7 +482,12 @@ private enum NovelNotePanel: String, Identifiable {
     if speech.speaking { Button(tr("停止朗读")) { speech.stop() } }
   }
   @ViewBuilder private var readerFailure: some View {
-    if let error {
+    #if os(macOS)
+    let failure = windowPositionFailure ?? error
+    #else
+    let failure = error
+    #endif
+    if let error = failure {
       HStack {
         Text(tr(error.message))
         Button(tr("重试")) { repeatAction(error) }.disabled(busy)
@@ -788,6 +819,13 @@ private enum NovelNotePanel: String, Identifiable {
   }
 
   private func leave() {
+    #if os(macOS)
+    if let desktopReaderWindowActions {
+      let owner = nativeCloseToken
+      if let attempt = desktopReaderWindowActions.beginUserClose(owner) { leaveWindow(attempt, owner: owner) }
+      return
+    }
+    #endif
     guard !returning else { return }
     guard writing else { back(); return }
     returning = true
@@ -799,7 +837,30 @@ private enum NovelNotePanel: String, Identifiable {
     }
   }
 
+  #if os(macOS)
+  private func leaveWindow(_ attempt: DesktopNovelCloseAttempt, owner: UUID) {
+    guard let desktopReaderWindowActions, nativeCloseToken == owner,
+          desktopReaderWindowActions.isCurrentClose(owner, attempt.id) else { return }
+    let keepFailure = writing || !attempt.canDiscardFailure
+    nativeCloseAttempt = attempt.id
+    returning = true
+    Task {
+      await positions.drain()
+      // A newer close shares the same drain; only its own attempt can finish.
+      guard nativeCloseToken == owner, nativeCloseAttempt == attempt.id else { return }
+      nativeCloseAttempt = nil
+      returning = false
+      guard desktopReaderWindowActions.isCurrentClose(owner, attempt.id),
+            !keepFailure || windowPositionFailure == nil else { return }
+      back()
+    }
+  }
+  #endif
+
   private func jump(_ position: Int32, display: Int32? = nil, followingSpeech: Bool = false, scrolling: Bool = false) {
+    #if os(macOS)
+    if desktopReaderWindowActions?.isCurrent() == false { return }
+    #endif
     guard !returning, (scrolling || !busy), let view, let document else { return }
     let original = document.text as NSString
     var offset = min(original.length, max(0, Int(position)))
@@ -809,7 +870,12 @@ private enum NovelNotePanel: String, Identifiable {
     let anchor = Int32(offset)
     let next = display ?? view.displayed(offset: anchor)
     if !followingSpeech { speech.stop() }
-    if incognito || (!writing && anchor == sourcePosition) {
+    #if os(macOS)
+    let alreadySaved = !writing && anchor == sourcePosition && windowPositionFailure == nil
+    #else
+    let alreadySaved = !writing && anchor == sourcePosition
+    #endif
+    if incognito || alreadySaved {
       sourcePosition = anchor
       cursor = next
       error = nil
@@ -821,6 +887,9 @@ private enum NovelNotePanel: String, Identifiable {
     let count = Int64(original.length) + 1
     let foreground = phase == .active && !obscured
     let writer = commitPosition
+    #if os(macOS)
+    let owner = nativeCloseToken
+    #endif
     writing = true
     positions.submit(key: key, write: { visible in
       do {
@@ -840,12 +909,23 @@ private enum NovelNotePanel: String, Identifiable {
           sourcePosition = anchor
           cursor = next
           error = nil
+          #if os(macOS)
+          windowPositionFailure = nil
+          #endif
         }
       } catch {
-        if !positions.hasNext { self.error = .page(position, display) }
+        if !positions.hasNext {
+          self.error = .page(position, display)
+          #if os(macOS)
+          if desktopReaderWindowActions != nil { windowPositionFailure = .page(position, display) }
+          #endif
+        }
       }
     }, finished: {
       writing = false
+      #if os(macOS)
+      desktopReaderWindowActions?.positionSettled(owner)
+      #endif
       if !positions.visible {
         let id = LibraryWorkID(source: key.source, work: key.workId)
         NotificationCenter.default.post(name: .parkHistoryChanged, object: Set([id]))
@@ -865,6 +945,13 @@ private enum NovelNotePanel: String, Identifiable {
   var hasNext: Bool { latest != nil }
 
   static func wait(for key: ChapterKey) async { await tails[key]?.1.value }
+  #if os(macOS)
+  static func drainTails() async {
+    // A departing reader may finish a previously accepted position. The restore
+    // gate closes all native readers before draining this snapshot of their tails.
+    for (_, task) in Array(tails.values) { await task.value }
+  }
+  #endif
   func drain() async { await running?.value }
   func discardQueued() { latest = nil }
 
