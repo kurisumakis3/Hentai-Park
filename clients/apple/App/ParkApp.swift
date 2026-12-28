@@ -67,8 +67,9 @@ struct ParkApp: App {
             #if os(macOS)
                 .environmentObject(desktop)
                 .onAppear { desktop.access = access }
+                .environment(\.desktopReaderWindows, readerWindows)
                 .environment(\.openDesktopReader, { request in
-                    readerWindows.open(request, access: access, desktop: desktop)
+                    readerWindows.open(request, access: access, desktop: desktop, downloads: downloads)
                 })
                 .frame(minWidth: 480, idealWidth: 1024, maxWidth: .infinity,
                        minHeight: 360, idealHeight: 700, maxHeight: .infinity)
@@ -83,6 +84,7 @@ struct ParkApp: App {
         #if os(macOS)
         Settings {
             MacSettingsScene(access: access)
+                .environment(\.desktopReaderWindows, readerWindows)
                 .environmentObject(downloads)
                 .environmentObject(downloads.recordings)
                 .preferredColorScheme(access.colorScheme)
@@ -127,6 +129,13 @@ struct DesktopReaderRequest {
         self.initialPage = initialPage
         self.incognito = incognito
     }
+
+    func needsNewReader(comparedTo old: Self) -> Bool {
+        // Nil means offline; it is not interchangeable with a live source library.
+        key != old.key || library !== old.library || incognito != old.incognito
+            || initialPage != nil || work.media != old.work.media || work.title != old.work.title
+            || !work.chapters.elementsEqual(old.work.chapters, by: { $0.id == $1.id && $0.title == $1.title })
+    }
 }
 
 private struct DesktopReaderActionKey: EnvironmentKey {
@@ -140,31 +149,153 @@ extension EnvironmentValues {
     }
 }
 
+private struct DesktopReaderWindowsKey: EnvironmentKey {
+    static let defaultValue: DesktopReaderWindows? = nil
+}
+
+private extension EnvironmentValues {
+    var desktopReaderWindows: DesktopReaderWindows? {
+        get { self[DesktopReaderWindowsKey.self] }
+        set { self[DesktopReaderWindowsKey.self] = newValue }
+    }
+}
+
+// Only the detached host supplies these hooks.
+struct DesktopReaderWindowActions {
+    let isCurrent: @MainActor () -> Bool
+    let registerClose: @MainActor (UUID, (@MainActor () -> Void)?) -> Void
+    let commitComicTurn: @MainActor (PageTurn) async throws -> ReaderPageResult
+}
+
+private struct DesktopReaderWindowActionsKey: EnvironmentKey {
+    static let defaultValue: DesktopReaderWindowActions? = nil
+}
+
+extension EnvironmentValues {
+    var desktopReaderWindowActions: DesktopReaderWindowActions? {
+        get { self[DesktopReaderWindowActionsKey.self] }
+        set { self[DesktopReaderWindowActionsKey.self] = newValue }
+    }
+}
+
 @MainActor private final class DesktopReaderSelection: ObservableObject {
-    @Published var request: DesktopReaderRequest
+    @Published private(set) var request: DesktopReaderRequest
+    @Published private(set) var session: ProgressSession?
+    @Published private(set) var failed = false
+    @Published var novelAnchor: NovelReaderAnchor?
+    private var closed = false
+    private var opening: Task<Void, Never>?
+    private var comicWrites = [UUID: Task<ReaderPageResult, Error>]()
+    private var closeHandler: (token: UUID, action: @MainActor () -> Void)?
+
     init(_ request: DesktopReaderRequest) { self.request = request }
 
+    func replace(from request: DesktopReaderRequest) {
+        guard !closed, request.needsNewReader(comparedTo: self.request) else { return }
+        novelAnchor = nil
+        closeHandler = nil
+        self.request = request
+    }
+
     func changeChapter(_ key: ChapterKey) {
-        guard let next = DesktopReaderRequest(work: request.work, key: key,
-                                              library: request.library, incognito: request.incognito) else { return }
+        guard !closed, let next = DesktopReaderRequest(work: request.work, key: key,
+                                                       library: request.library, incognito: request.incognito) else { return }
+        closeHandler = nil
         request = next
+    }
+
+    var userCloseAction: (UUID, @MainActor () -> Void)? {
+        guard let closeHandler else { return nil }
+        return (closeHandler.token, closeHandler.action)
+    }
+
+    func actions(for requestID: UUID) -> DesktopReaderWindowActions {
+        DesktopReaderWindowActions(
+            isCurrent: { [weak self] in self?.isCurrent(requestID) == true },
+            registerClose: { [weak self] token, action in
+                guard let self else { return }
+                if let action, self.isCurrent(requestID) {
+                    self.closeHandler = (token, action)
+                } else if self.closeHandler?.token == token {
+                    self.closeHandler = nil
+                }
+            },
+            commitComicTurn: { [weak self] turn in
+                guard let self else { throw CancellationError() }
+                return try await self.commitComicTurn(turn, requestID: requestID)
+            }
+        )
+    }
+
+    func startSession() {
+        guard !closed, session == nil, opening == nil else { return }
+        failed = false
+        opening = Task { [weak self] in
+            defer { self?.opening = nil }
+            do {
+                let opened = try await ProgressSession.openApplicationLibrary()
+                guard let self, !self.closed, !Task.isCancelled else {
+                    await opened.close()
+                    return
+                }
+                self.session = opened
+            } catch {
+                if let self, !self.closed, !Task.isCancelled { self.failed = true }
+            }
+        }
+    }
+
+    private func isCurrent(_ id: UUID) -> Bool { !closed && request.id == id }
+
+    private func commitComicTurn(_ turn: PageTurn, requestID: UUID) async throws -> ReaderPageResult {
+        guard isCurrent(requestID), let session else { throw CancellationError() }
+        try Task.checkCancellation()
+        let id = UUID()
+        let write = Task { try await session.turnReaderPage(turn) }
+        comicWrites[id] = write
+        defer { comicWrites.removeValue(forKey: id) }
+        return try await withTaskCancellationHandler { try await write.value } onCancel: { write.cancel() }
+    }
+
+    func retire() -> Task<Void, Never> {
+        closed = true
+        closeHandler = nil
+        let starting = opening
+        let writes = Array(comicWrites.values)
+        starting?.cancel()
+        for write in writes { write.cancel() }
+        let opened = session
+        session = nil
+        return Task {
+            await opened?.close()
+            await starting?.value
+            for write in writes { _ = await write.result }
+        }
     }
 }
 
 @MainActor private final class DesktopReaderWindows: NSObject, ObservableObject, NSWindowDelegate {
-    // Windows outlive the detail or history view that opened them. Reopening the same
-    // work focuses its reader; an explicit new chapter or preview page changes its route.
-    private var entries = [LibraryWorkID: (window: NSWindow, selection: DesktopReaderSelection)]()
+    private struct Entry {
+        let window: NSWindow
+        let selection: DesktopReaderSelection
+        let access: LibraryAccess
+        let desktop: DesktopActivation
+        let downloads: DownloadQueue
+        let queueClient: UUID
+    }
 
-    func open(_ request: DesktopReaderRequest, access: LibraryAccess, desktop: DesktopActivation) {
-        guard let settings = access.privacy, settings.adultConfirmed == true,
+    // Windows outlive the view that opened them, but never a restore of the library.
+    private var entries = [LibraryWorkID: Entry]()
+    private var retiring = [UUID: Task<Void, Never>]()
+    private var restoring = false
+
+    func open(_ request: DesktopReaderRequest, access: LibraryAccess,
+              desktop: DesktopActivation, downloads: DownloadQueue) {
+        guard !restoring, let settings = access.privacy, settings.adultConfirmed == true,
               settings.onboarded == true, !access.locked else { return }
         let id = request.work.libraryID
         if let entry = entries[id] {
-            if entry.selection.request.key != request.key || request.initialPage != nil
-                || entry.selection.request.incognito != request.incognito {
-                entry.selection.request = request
-            }
+            entry.selection.replace(from: request)
             if entry.window.isMiniaturized { entry.window.deminiaturize(nil) }
             entry.window.makeKeyAndOrderFront(nil)
             return
@@ -182,21 +313,66 @@ extension EnvironmentValues {
         window.isRestorable = false
         window.delegate = self
         window.contentViewController = NSHostingController(rootView: DesktopReaderHost(
-            selection: selection, access: access, desktop: desktop, close: { [weak window] in window?.performClose(nil) }))
+            selection: selection, access: access, desktop: desktop, close: { [weak window] in window?.close() }))
         window.contentMinSize = NSSize(width: 360, height: 300)
         window.setContentSize(size)
         window.center()
-        entries[id] = (window, selection)
+        let client = UUID()
+        downloads.attach(client)
+        entries[id] = Entry(window: window, selection: selection, access: access,
+                            desktop: desktop, downloads: downloads, queueClient: client)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private func userCloseHandler(for window: NSWindow) -> (UUID, @MainActor () -> Void)? {
+        guard !restoring, let entry = entries.values.first(where: { $0.window === window }),
+              let settings = entry.access.privacy, settings.adultConfirmed == true,
+              settings.onboarded == true, !entry.access.locked else { return nil }
+        if (settings.secureScreen == true || settings.appLock == true)
+            && (!entry.desktop.active || !window.isMainWindow) { return nil }
+        return entry.selection.userCloseAction
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let (token, _) = userCloseHandler(for: sender) else { return true }
+        // Let the delegate return before NovelReader.leave() can call back into AppKit.
+        Task { @MainActor [weak self, weak sender] in
+            guard let sender, let (current, action) = self?.userCloseHandler(for: sender),
+                  current == token else { return }
+            action()
+        }
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {
         guard let window = notification.object as? NSWindow,
-              let id = entries.first(where: { $0.value.window === window })?.key else { return }
+              let id = entries.first(where: { $0.value.window === window })?.key,
+              let entry = entries.removeValue(forKey: id) else { return }
+        let client = entry.queueClient
+        let stopped = entry.selection.retire()
+        retiring[client] = stopped
         window.contentViewController = nil
-        entries.removeValue(forKey: id)
-        NotificationCenter.default.post(name: .parkHistoryChanged, object: Set([id]))
+        entry.downloads.detach(client)
+        Task { [weak self] in
+            await stopped.value
+            self?.retiring.removeValue(forKey: client)
+            NotificationCenter.default.post(name: .parkHistoryChanged, object: Set([id]))
+        }
     }
+
+    func prepareForBackupRestore() async -> Bool {
+        guard !restoring else { return false }
+        restoring = true
+        for window in entries.values.map(\.window) {
+            if let sheet = window.attachedSheet { window.endSheet(sheet) }
+            window.close() // Do not use the user-close delegate for a restore.
+        }
+        for stopped in Array(retiring.values) { await stopped.value }
+        await NovelReader.finishPendingDesktopPositions()
+        return true
+    }
+
+    func finishBackupRestore() { restoring = false }
 }
 
 @MainActor private struct DesktopReaderHost: View {
@@ -205,10 +381,6 @@ extension EnvironmentValues {
     @ObservedObject var desktop: DesktopActivation
     let close: () -> Void
     @State private var mainWindow = false
-    @State private var session: ProgressSession?
-    @State private var novelAnchor: NovelReaderAnchor?
-    @State private var failed = false
-    @State private var attempt = 0
 
     var body: some View {
         Group {
@@ -223,7 +395,7 @@ extension EnvironmentValues {
                     .environment(\.autoTranslateContent, settings.autoTranslateContent == true)
                     .environment(\.dataSavingMode, settings.savingMode)
                     .opacity(hidden ? 0 : 1).accessibilityHidden(hidden).allowsHitTesting(!hidden)
-                    .task(id: attempt) { await openSession() }
+                    .task { selection.startSession() }
             } else {
                 VStack {
                     Text(access.tr("HentaiPark 已锁定")).foregroundStyle(.secondary)
@@ -238,44 +410,32 @@ extension EnvironmentValues {
         .background(DesktopWindowActivity(main: $mainWindow))
         .preferredColorScheme(access.colorScheme)
         .tint(access.privacy?.seedColor.flatMap { $0 == 0 ? nil : Color(parkRGB: $0) })
-        .onDisappear {
-            let opened = session
-            session = nil
-            Task { await opened?.close() }
-        }
     }
 
     @ViewBuilder private var content: some View {
         let request = selection.request
-        if let session {
+        if let session = selection.session {
             let privateReading = request.incognito || access.privacy?.incognito == true
-            if request.work.media == "novel" {
-                NovelReader(session: session, key: request.key, work: request.work, incognito: privateReading,
-                            locale: access.locale, showBack: true, tr: access.tr, back: close,
-                            library: request.library, changeChapter: selection.changeChapter, navigationAnchor: $novelAnchor)
-                    .id(request.id)
-            } else {
-                PageReader(incognito: privateReading, tr: access.tr, session: session, key: request.key,
-                           work: request.work, showBack: true, back: close, library: request.library,
-                           initialPage: request.initialPage, changeChapter: selection.changeChapter)
-                    .id(request.id)
+            Group {
+                if request.work.media == "novel" {
+                    NovelReader(session: session, key: request.key, work: request.work, incognito: privateReading,
+                                locale: access.locale, showBack: true, tr: access.tr, back: close,
+                                library: request.library, changeChapter: selection.changeChapter,
+                                navigationAnchor: $selection.novelAnchor)
+                } else {
+                    PageReader(incognito: privateReading, tr: access.tr, session: session, key: request.key,
+                               work: request.work, showBack: true, back: close, library: request.library,
+                               initialPage: request.initialPage, changeChapter: selection.changeChapter)
+                }
             }
-        } else if failed {
+            .environment(\.desktopReaderWindowActions, selection.actions(for: request.id))
+            .id(request.id)
+        } else if selection.failed {
             VStack {
                 Text(access.tr("加载失败"))
-                Button(access.tr("重试")) { attempt += 1 }
+                Button(access.tr("重试"), action: selection.startSession)
             }
         } else { ParkPageLoading() }
-    }
-
-    private func openSession() async {
-        guard session == nil else { return }
-        failed = false
-        do {
-            let opened = try await ProgressSession.openApplicationLibrary()
-            guard !Task.isCancelled else { await opened.close(); return }
-            session = opened
-        } catch { if !Task.isCancelled { failed = true } }
     }
 }
 
@@ -888,8 +1048,26 @@ private enum LibraryDestination {
         GeometryReader { pane in
             VStack(spacing: 0) {
                 if !wide && destination == nil { sectionPicker }
-                // Use the detail pane's actual width after the sidebar, not the window width.
-                detailCanvas(splitSettings: wide && pane.size.width >= (textSize.isAccessibilityCategory ? 900 : 720))
+                // The active panel stays in one structural slot. Unsaved form state belongs to it.
+                let splitSettings = wide && group == 3
+                    && pane.size.width >= (textSize.isAccessibilityCategory ? 900 : 720)
+                HStack(spacing: 0) {
+                    if splitSettings {
+                        section(3).frame(width: textSize.isAccessibilityCategory ? 360 : 300)
+                        Divider()
+                    }
+                    Group {
+                        if destination != nil {
+                            detail(showBack: !splitSettings, hideSettingsHeader: splitSettings)
+                        } else if splitSettings {
+                            AppleSettingsPanel(access: access, section: .appearance, session: model.session,
+                                               scheduledBackupFailed: scheduledBackupFailed, hideHeader: true, back: {})
+                        } else {
+                            section(group)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             }
         }
     }
@@ -1860,6 +2038,9 @@ private extension UIWindow {
     #endif
     @Environment(\.scenePhase) private var phase
     @Environment(\.privacyObscured) private var obscured
+    #if os(macOS)
+    @Environment(\.desktopReaderWindowActions) private var desktopReaderWindowActions
+    #endif
     @State private var readingSettings: ComicReadingSettings?
     @State private var savingMode = false
     @State private var modeError = false
@@ -2162,7 +2343,16 @@ private extension UIWindow {
               Int64(current)==ticket.turn.pageIndex,ticket.turn.key==key else{return}
         do{
             try Task.checkCancellation()
+            #if os(macOS)
+            let result: ReaderPageResult
+            if let desktopReaderWindowActions {
+                result = try await desktopReaderWindowActions.commitComicTurn(ticket.turn)
+            } else {
+                result = try await session.turnReaderPage(ticket.turn)
+            }
+            #else
             let result = try await session.turnReaderPage(ticket.turn)
+            #endif
             if result.cleanupPending { cleanupPending = true }
             if visibleRead?.token==ticket.token {visibleRead=nil}
         }catch{if !Task.isCancelled && visibleRead?.token==ticket.token {requested=current;failed=true}}
@@ -3288,6 +3478,9 @@ private struct MissingRestoredSite:Identifiable {
     let tr: (String) -> String
     let didRestore: () async -> Void
     @EnvironmentObject private var downloads: DownloadQueue
+    #if os(macOS)
+    @Environment(\.desktopReaderWindows) private var desktopReaderWindows
+    #endif
     @State private var open = false
     @State private var creating = false
     @State private var picking = false
@@ -3316,6 +3509,16 @@ private struct MissingRestoredSite:Identifiable {
         busy = true; failed = false; message = nil; restored = false; retryBackup = nil; missingSites = []; reviewingSite=nil
         Task {
             defer { busy = false }
+            #if os(macOS)
+            let readers = desktopReaderWindows
+            if let readers {
+                guard await readers.prepareForBackupRestore() else {
+                    failed = true; retryBackup = url
+                    return
+                }
+            }
+            defer { readers?.finishBackupRestore() }
+            #endif
             do {
                 guard let siteLibrary = InstalledSources.library else { throw SiteReadError.malformed }
                 let missing = try await session.restoreBackup(from: url, library: siteLibrary, password: password)

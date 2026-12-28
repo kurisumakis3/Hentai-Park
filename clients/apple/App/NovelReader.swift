@@ -271,6 +271,12 @@ private enum NovelNotePanel: String, Identifiable {
   @Environment(\.colorScheme) private var colors
   @Environment(\.scenePhase) private var phase
   @Environment(\.privacyObscured) private var obscured
+  #if os(macOS)
+  @Environment(\.desktopReaderWindowActions) private var desktopReaderWindowActions
+  @State private var nativeCloseToken = UUID()
+
+  static func finishPendingDesktopPositions() async { await NovelPositionQueue.drainTails() }
+  #endif
 
   private var title: String {
     work.chapters.first(where: { $0.id == key.chapterId })?.title ?? work.title
@@ -348,6 +354,9 @@ private enum NovelNotePanel: String, Identifiable {
       display.set(false)
       autoScroll=false
       positions.visible = false
+      #if os(macOS)
+      desktopReaderWindowActions?.registerClose(nativeCloseToken, nil)
+      #endif
       pending?.cancel()
       if navigationAnchor?.key == key { navigationAnchor = nil }
       speech.stop()
@@ -355,6 +364,9 @@ private enum NovelNotePanel: String, Identifiable {
     .onAppear {
       positions.visible = true
       positions.active = phase == .active && !obscured
+      #if os(macOS)
+      desktopReaderWindowActions?.registerClose(nativeCloseToken, leave)
+      #endif
       display.set(holdingDisplay)
     }
     .onChange(of: phase == .active && !obscured) { positions.active = $0 }
@@ -800,6 +812,9 @@ private enum NovelNotePanel: String, Identifiable {
   }
 
   private func jump(_ position: Int32, display: Int32? = nil, followingSpeech: Bool = false, scrolling: Bool = false) {
+    #if os(macOS)
+    if desktopReaderWindowActions?.isCurrent() == false { return }
+    #endif
     guard !returning, (scrolling || !busy), let view, let document else { return }
     let original = document.text as NSString
     var offset = min(original.length, max(0, Int(position)))
@@ -865,6 +880,13 @@ private enum NovelNotePanel: String, Identifiable {
   var hasNext: Bool { latest != nil }
 
   static func wait(for key: ChapterKey) async { await tails[key]?.1.value }
+  #if os(macOS)
+  static func drainTails() async {
+    // A departing reader may finish a previously accepted position. The restore
+    // gate closes all native readers before draining this snapshot of their tails.
+    for (_, task) in Array(tails.values) { await task.value }
+  }
+  #endif
   func drain() async { await running?.value }
   func discardQueued() { latest = nil }
 

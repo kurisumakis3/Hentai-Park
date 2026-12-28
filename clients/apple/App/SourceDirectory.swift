@@ -2129,8 +2129,10 @@ private enum DetailDestination: Hashable, Identifiable {
     }
     #if os(macOS)
     .onReceive(NotificationCenter.default.publisher(for: .parkHistoryChanged)) { event in
-      guard let work, let ids = event.object as? Set<LibraryWorkID>, ids.contains(work.libraryID) else { return }
-      progressAttempt += 1
+      guard let work else { return }
+      if event.object == nil || (event.object as? Set<LibraryWorkID>)?.contains(work.libraryID) == true {
+        progressAttempt += 1
+      }
     }
     #endif
   }
