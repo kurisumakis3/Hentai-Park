@@ -116,23 +116,37 @@ struct ParkApp: App {
 struct DesktopReaderRequest {
     let work: LibraryWork
     let key: ChapterKey
+    // Site details always use the source they were opened with. Shelf/history
+    // use the local chapter when present, otherwise the installed source.
+    private let siteLibrary: SourceLibrary?
     let library: SourceLibrary?
+    let canRead: Bool
     let initialPage: Int?
     let incognito: Bool
     let id = UUID()
 
-    init?(work: LibraryWork, key: ChapterKey, library: SourceLibrary?, initialPage: Int? = nil, incognito: Bool) {
+    init?(work: LibraryWork, key: ChapterKey, siteLibrary: SourceLibrary? = nil, initialPage: Int? = nil, incognito: Bool) {
         guard work.media == "comic" || work.media == "novel" else { return nil }
         self.work = work
         self.key = key
-        self.library = library
+        self.siteLibrary = siteLibrary
+        let local = siteLibrary == nil && work.downloaded && !work.invalidDownload
+            && work.chapters.contains { $0.id == key.chapterId }
+        let online = local ? nil : (siteLibrary ?? InstalledSources.library)
+        self.library = online
+        self.canRead = local || online != nil
         self.initialPage = initialPage
         self.incognito = incognito
     }
 
+    func changingChapter(to key: ChapterKey) -> Self? {
+        Self(work: work, key: key, siteLibrary: siteLibrary, incognito: incognito)
+    }
+
     func needsNewReader(comparedTo old: Self) -> Bool {
-        // Nil means offline; it is not interchangeable with a live source library.
-        key != old.key || library !== old.library || incognito != old.incognito
+        // Even if this chapter is online in both routes, their next chapter may not be.
+        key != old.key || siteLibrary !== old.siteLibrary || library !== old.library || incognito != old.incognito
+            || work.downloaded != old.work.downloaded || work.invalidDownload != old.work.invalidDownload
             || initialPage != nil || work.media != old.work.media || work.title != old.work.title
             || !work.chapters.elementsEqual(old.work.chapters, by: { $0.id == $1.id && $0.title == $1.title })
     }
@@ -161,9 +175,16 @@ private extension EnvironmentValues {
 }
 
 // Only the detached host supplies these hooks.
+struct DesktopNovelWindowHandler {
+    let close: @MainActor () -> Void
+    let holdsPosition: @MainActor () -> Bool
+}
+
 struct DesktopReaderWindowActions {
     let isCurrent: @MainActor () -> Bool
-    let registerClose: @MainActor (UUID, (@MainActor () -> Void)?) -> Void
+    let registerNovel: @MainActor (UUID, DesktopNovelWindowHandler?) -> Void
+    let beginUserClose: @MainActor (UUID) -> Void
+    let positionSettled: @MainActor (UUID) -> Void
     let commitComicTurn: @MainActor (PageTurn) async throws -> ReaderPageResult
 }
 
@@ -186,39 +207,78 @@ extension EnvironmentValues {
     private var closed = false
     private var opening: Task<Void, Never>?
     private var comicWrites = [UUID: Task<ReaderPageResult, Error>]()
-    private var closeHandler: (token: UUID, action: @MainActor () -> Void)?
+    private var novelHandler: (token: UUID, reader: DesktopNovelWindowHandler)?
+    private var closeTicket = UUID()
+    private struct Destination {
+        let request: DesktopReaderRequest
+        let anchor: NovelReaderAnchor?
+    }
+    // Keep only the latest intent. The current novel and its Retry button stay
+    // mounted until its accepted position has actually been saved.
+    private var waiting: Destination?
 
     init(_ request: DesktopReaderRequest) { self.request = request }
 
     func replace(from request: DesktopReaderRequest) {
-        guard !closed, request.needsNewReader(comparedTo: self.request) else { return }
-        novelAnchor = nil
-        closeHandler = nil
-        self.request = request
+        guard !closed else { return }
+        guard request.needsNewReader(comparedTo: self.request) else {
+            waiting = nil // Refocusing A cancels a deferred request for B.
+            closeTicket = UUID()
+            return
+        }
+        propose(Destination(request: request, anchor: nil))
     }
 
-    func changeChapter(_ key: ChapterKey) {
-        guard !closed, let next = DesktopReaderRequest(work: request.work, key: key,
-                                                       library: request.library, incognito: request.incognito) else { return }
-        closeHandler = nil
-        request = next
+    func changeChapter(_ key: ChapterKey, from id: UUID) {
+        guard isCurrent(id), let next = request.changingChapter(to: key) else { return }
+        propose(Destination(request: next, anchor: novelAnchor))
+    }
+
+    private func propose(_ destination: Destination) {
+        closeTicket = UUID() // Invalidate a previously scheduled AppKit close.
+        waiting = destination
+        installIfReady()
+    }
+
+    private func installIfReady() {
+        guard !closed, let destination = waiting, novelHandler?.reader.holdsPosition() != true else { return }
+        waiting = nil
+        novelHandler = nil
+        novelAnchor = destination.anchor
+        request = destination.request
+    }
+
+    func canClose(_ id: UUID, session: ProgressSession) -> Bool {
+        isCurrent(id) && self.session === session && waiting == nil
     }
 
     var userCloseAction: (UUID, @MainActor () -> Void)? {
-        guard let closeHandler else { return nil }
-        return (closeHandler.token, closeHandler.action)
+        guard let novelHandler else { return nil }
+        return (closeTicket, novelHandler.reader.close)
     }
 
     func actions(for requestID: UUID) -> DesktopReaderWindowActions {
         DesktopReaderWindowActions(
             isCurrent: { [weak self] in self?.isCurrent(requestID) == true },
-            registerClose: { [weak self] token, action in
+            registerNovel: { [weak self] token, reader in
                 guard let self else { return }
-                if let action, self.isCurrent(requestID) {
-                    self.closeHandler = (token, action)
-                } else if self.closeHandler?.token == token {
-                    self.closeHandler = nil
+                if let reader, self.isCurrent(requestID) {
+                    self.closeTicket = UUID()
+                    self.novelHandler = (token, reader)
+                } else if self.novelHandler?.token == token {
+                    self.novelHandler = nil
+                    self.waiting = nil // Do not replay a protected reader's intent after remount.
                 }
+            },
+            beginUserClose: { [weak self] token in
+                guard let self, self.isCurrent(requestID), self.novelHandler?.token == token else { return }
+                // A *new* Back / Cmd-W supersedes the queued destination; an older
+                // close completion must not cancel a later request.
+                self.waiting = nil
+            },
+            positionSettled: { [weak self] token in
+                guard let self, self.isCurrent(requestID), self.novelHandler?.token == token else { return }
+                self.installIfReady()
             },
             commitComicTurn: { [weak self] turn in
                 guard let self else { throw CancellationError() }
@@ -259,7 +319,8 @@ extension EnvironmentValues {
 
     func retire() -> Task<Void, Never> {
         closed = true
-        closeHandler = nil
+        waiting = nil
+        novelHandler = nil
         let starting = opening
         let writes = Array(comicWrites.values)
         starting?.cancel()
@@ -421,19 +482,24 @@ extension EnvironmentValues {
             let requestID = request.id
             let closeCurrentReader: () -> Void = { [weak selection] in
                 // A chapter's save may finish after this window switched to a different chapter.
-                guard let selection, selection.request.id == requestID, selection.session === session else { return }
+                guard let selection, selection.canClose(requestID, session: session) else { return }
                 close()
             }
+            let changeChapter: (ChapterKey) -> Void = { [weak selection] key in
+                selection?.changeChapter(key, from: requestID)
+            }
             Group {
-                if request.work.media == "novel" {
+                if !request.canRead {
+                    Text(access.tr("站点加载失败，请重试"))
+                } else if request.work.media == "novel" {
                     NovelReader(session: session, key: request.key, work: request.work, incognito: privateReading,
                                 locale: access.locale, showBack: true, tr: access.tr, back: closeCurrentReader,
-                                library: request.library, changeChapter: selection.changeChapter,
+                                library: request.library, changeChapter: changeChapter,
                                 navigationAnchor: $selection.novelAnchor)
                 } else {
                     PageReader(incognito: privateReading, tr: access.tr, session: session, key: request.key,
                                work: request.work, showBack: true, back: closeCurrentReader, library: request.library,
-                               initialPage: request.initialPage, changeChapter: selection.changeChapter)
+                               initialPage: request.initialPage, changeChapter: changeChapter)
                 }
             }
             .environment(\.desktopReaderWindowActions, selection.actions(for: request.id))
@@ -1899,12 +1965,10 @@ private enum LibraryDestination {
     }
     #if os(macOS)
     private func openReadingWindow(_ work: LibraryWork, _ chapter: String) -> Bool {
-        let offline = work.downloaded && !work.invalidDownload && work.chapters.contains { $0.id == chapter }
-        let library = offline ? nil : InstalledSources.library
-        guard offline || library != nil, let openDesktopReader,
+        guard let openDesktopReader,
               let request = DesktopReaderRequest(work: work,
                   key: ChapterKey(source: work.source, workId: work.workId, chapterId: chapter),
-                  library: library, incognito: access.privacy?.incognito == true) else { return false }
+                  incognito: access.privacy?.incognito == true), request.canRead else { return false }
         openDesktopReader(request)
         return true
     }

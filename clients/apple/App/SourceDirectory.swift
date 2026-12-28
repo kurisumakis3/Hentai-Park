@@ -2182,7 +2182,7 @@ private enum DetailDestination: Hashable, Identifiable {
   private func openChapter(_ key: ChapterKey, of work: LibraryWork, page: Int? = nil) {
     #if os(macOS)
     if let openDesktopReader,
-       let request = DesktopReaderRequest(work: work, key: key, library: library, initialPage: page, incognito: incognito) {
+       let request = DesktopReaderRequest(work: work, key: key, siteLibrary: library, initialPage: page, incognito: incognito) {
       openDesktopReader(request)
       return
     }

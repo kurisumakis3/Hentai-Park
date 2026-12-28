@@ -274,6 +274,9 @@ private enum NovelNotePanel: String, Identifiable {
   #if os(macOS)
   @Environment(\.desktopReaderWindowActions) private var desktopReaderWindowActions
   @State private var nativeCloseToken = UUID()
+  // Keep a detached reader's failed offset independent of unrelated load, style
+  // or speech feedback. Nothing in this transient state is written in private mode.
+  @State private var windowPositionFailure: NovelFailure?
 
   static func finishPendingDesktopPositions() async { await NovelPositionQueue.drainTails() }
   #endif
@@ -355,7 +358,7 @@ private enum NovelNotePanel: String, Identifiable {
       autoScroll=false
       positions.visible = false
       #if os(macOS)
-      desktopReaderWindowActions?.registerClose(nativeCloseToken, nil)
+      desktopReaderWindowActions?.registerNovel(nativeCloseToken, nil)
       #endif
       pending?.cancel()
       if navigationAnchor?.key == key { navigationAnchor = nil }
@@ -365,7 +368,8 @@ private enum NovelNotePanel: String, Identifiable {
       positions.visible = true
       positions.active = phase == .active && !obscured
       #if os(macOS)
-      desktopReaderWindowActions?.registerClose(nativeCloseToken, leave)
+      desktopReaderWindowActions?.registerNovel(nativeCloseToken, DesktopNovelWindowHandler(
+        close: leave, holdsPosition: { writing || windowPositionFailure != nil }))
       #endif
       display.set(holdingDisplay)
     }
@@ -468,7 +472,12 @@ private enum NovelNotePanel: String, Identifiable {
     if speech.speaking { Button(tr("停止朗读")) { speech.stop() } }
   }
   @ViewBuilder private var readerFailure: some View {
-    if let error {
+    #if os(macOS)
+    let failure = windowPositionFailure ?? error
+    #else
+    let failure = error
+    #endif
+    if let error = failure {
       HStack {
         Text(tr(error.message))
         Button(tr("重试")) { repeatAction(error) }.disabled(busy)
@@ -801,6 +810,9 @@ private enum NovelNotePanel: String, Identifiable {
 
   private func leave() {
     guard !returning else { return }
+    #if os(macOS)
+    desktopReaderWindowActions?.beginUserClose(nativeCloseToken)
+    #endif
     guard writing else { back(); return }
     returning = true
     Task {
@@ -824,7 +836,12 @@ private enum NovelNotePanel: String, Identifiable {
     let anchor = Int32(offset)
     let next = display ?? view.displayed(offset: anchor)
     if !followingSpeech { speech.stop() }
-    if incognito || (!writing && anchor == sourcePosition) {
+    #if os(macOS)
+    let alreadySaved = !writing && anchor == sourcePosition && windowPositionFailure == nil
+    #else
+    let alreadySaved = !writing && anchor == sourcePosition
+    #endif
+    if incognito || alreadySaved {
       sourcePosition = anchor
       cursor = next
       error = nil
@@ -855,12 +872,23 @@ private enum NovelNotePanel: String, Identifiable {
           sourcePosition = anchor
           cursor = next
           error = nil
+          #if os(macOS)
+          windowPositionFailure = nil
+          #endif
         }
       } catch {
-        if !positions.hasNext { self.error = .page(position, display) }
+        if !positions.hasNext {
+          self.error = .page(position, display)
+          #if os(macOS)
+          if desktopReaderWindowActions != nil { windowPositionFailure = .page(position, display) }
+          #endif
+        }
       }
     }, finished: {
       writing = false
+      #if os(macOS)
+      desktopReaderWindowActions?.positionSettled(nativeCloseToken)
+      #endif
       if !positions.visible {
         let id = LibraryWorkID(source: key.source, work: key.workId)
         NotificationCenter.default.post(name: .parkHistoryChanged, object: Set([id]))
