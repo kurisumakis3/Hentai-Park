@@ -1,6 +1,6 @@
 # macos-ui · 20261228-01
 
-The independently reviewed changes are on the personal fork in draft. This handoff follows the code commit identified below. Native build and runtime verification remain outstanding.
+Draft on the personal fork. This handoff follows the implementation commit named below. It incorporates both independent review rounds; all Apple build and runtime checks are still outstanding.
 
 ```json
 {
@@ -18,29 +18,36 @@ The independently reviewed changes are on the personal fork in draft. This hando
   ],
   "evidence": [
     {
-      "finding": "The original change adds a freely resizable macOS main window and moves comic and novel chapters into their own native window. Source observations do not establish a runtime root cause for the reported resize symptom.",
+      "finding": "Draft keeps a flexible main window and independent native comic/novel windows. The source does not reproduce the reported resize; all shared Apple API calls still require an Apple build.",
       "refs": [
-        "https://github.com/kurisumakis3/Hentai-Park/blob/e9df6b43783740a534580d86b00b71020ef22a54/clients/apple/App/ParkApp.swift#L62-L76",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/c12e36398e3f432899c12e749dd68366cbd866ed/clients/apple/App/ParkApp.swift#L154-L280"
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L74-L79",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L1055-L1080"
       ]
     },
     {
-      "finding": "The nil history notification is not a unique restore signal. Routine content-blocking and content-rule changes send it too. Details respond to nil with a refresh; only the restore UI call gates native readers.",
+      "finding": "The old revision's restore fence touched unrelated authorization. The restored base BackupImport transaction does not mutate AuthorPlaylistFiles epochs or active Tavern turns, so a failed backup attempt no longer invalidates unrelated permissions. Any privacy state actually imported still reloads and follows normal privacy checks.",
       "refs": [
-        "https://github.com/kurisumakis3/Hentai-Park/blob/c12e36398e3f432899c12e749dd68366cbd866ed/clients/apple/Sources/ParkCore/BackupImport.swift#L105-L106",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/c12e36398e3f432899c12e749dd68366cbd866ed/clients/apple/Sources/ParkCore/HistoryActions.swift#L21-L31",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/c12e36398e3f432899c12e749dd68366cbd866ed/clients/apple/Sources/ParkCore/ContentRuleSettings.swift#L150-L157",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/SourceDirectory.swift#L2131-L2136"
+        "https://github.com/kurisumakis3/Hentai-Park/blob/e2a4553a2b288cafb0885e03c3ac5194d6abf12c/clients/apple/Sources/ParkCore/BackupImport.swift#L91-L102",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/Sources/ParkCore/BackupImport.swift#L89-L109",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/Sources/ParkCore/AuthorPlaylists.swift#L79-L91",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/MovieReader.swift#L300-L309",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/Sources/ParkCore/TavernTurns.swift#L41-L50"
       ]
     },
     {
-      "finding": "The restore UI guard stops new readers, closes existing windows, cancels tracked comic saves and waits for native sessions plus already-accepted novel writes. Backup import on macOS advances the reader/playlist epoch around the native transaction and balances the gate on success or failure. The Actor method that checks and commits reader turns is synchronous. A restore can merge records; stale resume data was a possible race, not observed data loss.",
+      "finding": "Native restore isolation does not rely on a global privacy epoch: no new windows or stale detached submissions may start; closing invalidates request/session callbacks, tracked comic work is cancelled and joined, and accepted novel tails are awaited. Nil history notifications still refresh details without triggering a restore gate.",
       "refs": [
-        "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/ParkApp.swift#L363-L375",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/ParkApp.swift#L3513-L3543",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/NovelReader.swift#L884-L890",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/Sources/ParkCore/BackupImport.swift#L89-L106",
-        "https://github.com/kurisumakis3/Hentai-Park/blob/c12e36398e3f432899c12e749dd68366cbd866ed/clients/apple/Sources/ParkCore/AuthorPlaylists.swift#L96-L108"
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L260-L279",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L363-L379",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/NovelReader.swift#L884-L892",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/SourceDirectory.swift#L2131-L2137"
+      ]
+    },
+    {
+      "finding": "The async novel close completion now checks current request and identical native session before touching the actual window. Chapter A may finish saving without closing a new chapter B in the same window.",
+      "refs": [
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L422-L437",
+        "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/NovelReader.swift#L802-L815"
       ]
     }
   ],
@@ -52,8 +59,8 @@ The independently reviewed changes are on the personal fork in draft. This hando
     },
     {
       "finding": "A retained native session or captured novel writer could affect library/reading state after restore; the nil history notification was ignored in SiteDetails.",
-      "disposition": "Addressed in source with explicit restore-call gate and macOS-only serialized epoch fence. Does not equate nil with restore or weaken privacy. Existing session/position queues are joined before the transaction; accepted earlier position saves may finish first. Future UI callers should use the same gate. No AppKit/store race reproduced.",
-      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/ParkApp.swift#L363-L375"
+      "disposition": "Addressed for detached native readers in source with the explicit restore-call gate only. The previous global privacy-epoch fence was removed after re-review. Current restore call closes native readers, retires sessions and waits accepted position tails before opening the backup transaction; no 'history changed' notification is misclassified as restore. No native/store race reproduced.",
+      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L363-L378"
     },
     {
       "finding": "The active Mine network settings panel changes structural view identity on resize and could reload an unsaved DNS-over-HTTPS draft.",
@@ -67,8 +74,8 @@ The independently reviewed changes are on the personal fork in draft. This hando
     },
     {
       "finding": "Closing a novel with the red button or Cmd-W could bypass the pending-save/retry path.",
-      "disposition": "Addressed in source. Unprotected user close is deferred through NovelReader.leave and rechecks the route token. Lock, protected inactive windows and restore bypass the user prompt. Apple documents that close() bypasses windowShouldClose; command and retry behavior have not been tested on hardware.",
-      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f/clients/apple/App/ParkApp.swift#L327-L351",
+      "disposition": "Addressed in source with NovelReader.leave for normal unprotected user close, plus a request/session check at final callback after the async save. Force-close for protected windows/restore still does not go through the user gate. Untested on native macOS.",
+      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L422-L435",
       "api": "https://developer.apple.com/documentation/AppKit/NSWindow/close%28%29"
     }
   ],
@@ -76,183 +83,186 @@ The independently reviewed changes are on the personal fork in draft. This hando
     "clients/apple/App/ParkApp.swift",
     "clients/apple/App/SourceDirectory.swift",
     "clients/apple/App/NovelReader.swift",
-    "clients/apple/Sources/ParkCore/BackupImport.swift",
     "docs/agent-handoff/runs/20261228-01/macos-ui.md"
   ],
   "tests": [
     {
-      "name": "Pinned fork and Git identities",
+      "name": "Verified GitHub base and current draft code/diff",
       "status": "passed",
-      "result": "Draft #5 remained open on the expected branch and old head before the update. Four original and four new blobs matched independently calculated Git identities, and the GitHub compare reported just the four approved production files."
+      "result": "Code parent equals the expected previous draft head. Native close guard and exact base BackupImport revert are the only code paths in the follow-up; both blobs were read back and compared. Complete GitHub diff added lines passed whitespace checks; an injected trailing-space control was rejected. No unlisted path changed."
     },
     {
-      "name": "Follow-up structural source audit",
+      "name": "Repeatable follow-up source audit",
       "status": "passed",
-      "command": "python3 - c12e36398e3f432899c12e749dd68366cbd866ed f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f (test program below)",
-      "result": "Nine checks passed. The iOS preprocessor paths of the three app files are byte-identical to the prior draft revision. The iOS restore transaction stayed the same via a forwarding wrapper. These tests are lexical/predicate checks, not Swift syntax/type checking."
+      "command": "node --input-type=module - e2a4553a2b288cafb0885e03c3ac5194d6abf12c f5467340088f6a0a924044f64531916406e5f904 e9df6b43783740a534580d86b00b71020ef22a54 (program below)",
+      "result": "Nine assertions passed; tests inspect source or a model of the source comparison. Two negative controls (restore the older global mutation, and remove a route-bound back argument) failed as expected."
     },
     {
-      "name": "Follow-up diff added-line whitespace",
-      "status": "passed",
-      "command": "git apply --whitespace=error-all --numstat -",
-      "result": "The audit feeds complete local diffs to that command and requires all four expected paths."
-    },
-    {
-      "name": "Apple compiler and interactive macOS/iOS",
+      "name": "Apple compile, live native keyboard, backup, rendering and persistence",
       "status": "not_run",
-      "reason": "Managed host is Linux; swiftc, Xcode and Apple SDK/hardware not available. No owner machine, live source, video player or CI launch used."
+      "reason": "Available managed environment is Linux without Swift/Xcode or Apple runtime; no owner machine, CI execution, player or live source involved."
     }
   ],
   "limitations": [
-    "No Apple compile or runtime evidence of resizing, scroll/editor state, entry focus, keyboard/Cmd-W/red-close retry, permission obscuration, offline behavior or Application Support/backup concurrency.",
-    "Prior draft had ten source assertions; the original standalone harness was not retained in that draft. The current repeatable source audit below supersedes that evidence for this revision.",
-    "Only comic/novel reader presentation changed; unrelated media and app UI remain out of scope. AppKit may manage focus/visibility differently than the source model; verify on target macOS versions."
+    "Native readers close when a restore attempt is prepared, even if the password or file is later rejected. The gate is for the app's present restore UI path. A legacy inline or future caller not wired into the native reader/session scope could still admit late writes; the older global epoch fence no longer changes unrelated permissions.",
+    "The original iOS backup implementation is restored exactly. The iOS executable projection of the two app edits is unchanged from the previous draft; no Apple build verified.",
+    "No observed proof of denied restore, successful restore, command dispatch, native privacy behavior, resize/editor state or data loss on an Apple runtime; tests are source checks and a model."
   ],
   "conflicts": [],
-  "previous_head": "c12e36398e3f432899c12e749dd68366cbd866ed",
-  "commit_sha": "f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f",
+  "previous_head": "e2a4553a2b288cafb0885e03c3ac5194d6abf12c",
+  "commit_sha": "f5467340088f6a0a924044f64531916406e5f904",
   "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/5",
-  "next_action": "On a separately authorized Apple/Xcode environment, build macOS and iOS. With local fixtures only, resize the main window with unsaved Network input; reopen the same chapter from downloads vs source; verify fresh chapter navigation after edit/restore; close the last library window while the reader owns a queue client; exercise delayed and failed novel save through red/Cmd-W, secure/inactive close and forced backup restore. Repeat on macOS 12 and 13+ where possible and verify iPhone/iPad still use their original route. Do not integrate yet."
+  "next_action": "On authorized Apple hardware with disposable local demo data, build macOS and iOS. Open an unrelated author playlist and Tavern conversation, test wrong password/invalid file and retry, then a valid restore; verify no pre-restore native progress is replayed. With a delayed novel save, request close in A then open B and confirm B stays open. Also verify same-route save error preserves retry, direct protected/restore close, resize/unsaved settings, queue, offline reopen and iOS transitions.",
+  "followup_changed_paths": [
+    "clients/apple/App/ParkApp.swift",
+    "clients/apple/Sources/ParkCore/BackupImport.swift",
+    "docs/agent-handoff/runs/20261228-01/macos-ui.md"
+  ],
+  "independent_re_review": [
+    {
+      "finding": "The preceding attempt began and ended a global privacy epoch around even wrong-password/invalid backups. Existing author video and Tavern sessions can retain that epoch.",
+      "disposition": "Removed rather than broadened. BackupImport.swift is byte-identical to main. The app starts the reader-only barrier, awaits it before invoking restore, and releases it on success or failure. The failed restore path cannot reach the post-success cache notifications or didRestore. Reader-only windows may still close before archive validation; this is a bounded UX tradeoff.",
+      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L3521-L3551"
+    },
+    {
+      "finding": "A pending native close registered for chapter A could close chapter B chosen in the same retained window while A awaited save.",
+      "disposition": "Compare the actual captured reader request ID and session at user-close completion, not only before calling leave. Original forced restore close stays direct. Source audit plus a predicate-model scenario verified the distinction, not AppKit timing.",
+      "reference": "https://github.com/kurisumakis3/Hentai-Park/blob/f5467340088f6a0a924044f64531916406e5f904/clients/apple/App/ParkApp.swift#L422-L436"
+    }
+  ]
 }
 ```
 
-## Repeat the offline follow-up audit
+## Repeat the offline source audit
 
-From a checkout containing the two named commits, run the audit below. The same predicates ran against the exact GitHub blob bytes in the managed Linux environment. It makes no network calls and does not launch the app. Treat its output as source evidence only.
+From a checkout with the named commits, run the checks below. These predicates ran on exact blob bytes; the delayed-close scenario models the source predicate and does not execute Swift. The test itself makes no network calls.
 
 ```sh
-python3 - c12e36398e3f432899c12e749dd68366cbd866ed f6a68fdfe319745fc8e31d73b0b0629e52eb5a2f <<'PY'
-import difflib, hashlib, json, re, subprocess, sys
+node --input-type=module - e2a4553a2b288cafb0885e03c3ac5194d6abf12c f5467340088f6a0a924044f64531916406e5f904 e9df6b43783740a534580d86b00b71020ef22a54 <<'JS'
+import { execFileSync } from "node:child_process";
+const APP = "clients/apple/App/ParkApp.swift";
+const BACKUP = "clients/apple/Sources/ParkCore/BackupImport.swift";
+const DETAIL = "clients/apple/App/SourceDirectory.swift";
+const NOVEL = "clients/apple/App/NovelReader.swift";
+const FFI = "native/park-ffi/src/backup.rs";
+const PROGRESS = "clients/apple/Sources/ParkCore/ProgressSession.swift";
+const PLAYLISTS = "clients/apple/Sources/ParkCore/AuthorPlaylists.swift";
+const MOVIE = "clients/apple/App/MovieReader.swift";
+const TAVERN = "clients/apple/Sources/ParkCore/TavernTurns.swift";
+const TAVERN_SESSIONS = "clients/apple/Sources/ParkCore/TavernSessions.swift";
+const stable = [DETAIL, NOVEL, PROGRESS, PLAYLISTS, MOVIE, TAVERN, TAVERN_SESSIONS, FFI];
 
-
-APP = "clients/apple/App/ParkApp.swift"
-DETAIL = "clients/apple/App/SourceDirectory.swift"
-NOVEL = "clients/apple/App/NovelReader.swift"
-BACKUP = "clients/apple/Sources/ParkCore/BackupImport.swift"
-CORE = "clients/apple/Sources/ParkCore/AuthorPlaylists.swift"
-PATHS = (APP, DETAIL, NOVEL, BACKUP)
-
-def platform(source, name):
-    keep, frames, result = True, [], []
-    def enabled(expr):
-        values = re.findall(r"os\((\w+)\)", expr)
-        assert values and re.sub(r"os\(\w+\)|\s+|\|\|", "", expr) == "", expr
-        return name in values
-    for line in source.splitlines(keepends=True):
-        match = re.fullmatch(r"\s*#(if|elseif|else|endif)(?: ([^\n]+))?\n?", line)
-        if not match:
-            if keep: result.append(line)
-            continue
-        action, expr = match.groups()
-        if action == "if":
-            use = enabled(expr)
-            frames.append((keep, use))
-            keep = keep and use
-        elif action in ("elseif", "else"):
-            previous, taken = frames.pop()
-            use = action == "else" or enabled(expr)
-            keep = previous and not taken and use
-            frames.append((previous, taken or use))
-        elif action == "endif":
-            keep, _ = frames.pop()
-    assert not frames
-    return "".join(result)
-
-def block(source, begin, end):
-    return source[source.index(begin):source.index(end, source.index(begin) + len(begin))]
-
-def ordered(source, *parts):
-    cursor = 0
-    for part in parts:
-        cursor = source.index(part, cursor) + len(part)
-
-def audit(read):
-    old = {p: read("before", p) for p in PATHS}
-    new = {p: read("after", p) for p in PATHS}
-    assert all(platform(old[p], "iOS") == platform(new[p], "iOS") for p in (APP, DETAIL, NOVEL))
-    print("PASS exact iOS app/detail/novel traces", flush=True)
-    restore_impl = ("        let reviewGeneration=", "    public func bundledRestoreCandidate(")
-    assert block(platform(old[BACKUP], "iOS"), *restore_impl) == block(platform(new[BACKUP], "iOS"), *restore_impl)
-    assert "changingPrivacy" not in platform(new[BACKUP], "iOS")
-    print("PASS original iOS restore transaction", flush=True)
-
-    mac = platform(new[APP], "macOS")
-    dedup = block(mac, "func needsNewReader(", "private struct DesktopReaderActionKey")
-    for term in ("key != old.key", "library !== old.library", "work.chapters.elementsEqual",
-                 "$0.id == $1.id && $0.title == $1.title", "initialPage != nil", "incognito != old.incognito"):
-        assert term in dedup, term
-    ordered(mac, "guard !closed, request.needsNewReader", "novelAnchor = nil", "self.request = request")
-    ordered(mac, "if let entry = entries[id]", "entry.selection.replace(from: request)", "entry.window.makeKeyAndOrderFront(nil)")
-    print("PASS reader reuse separates offline/online and chapter metadata", flush=True)
-
-    layout = block(mac, "private func desktopDetail(", "private var libraryLayout:")
-    assert layout.count("detail(showBack:") == 1 and "detailCanvas(" not in layout
-    ordered(layout, "pane.size.width >=", "if splitSettings", "if destination != nil", "detail(showBack: !splitSettings, hideSettingsHeader: splitSettings)")
-    print("PASS one active settings detail slot", flush=True)
-
-    launch = block(mac, "func open(_ request: DesktopReaderRequest", "private func userCloseHandler")
-    assert launch.count("downloads.attach(client)") == 1 and "guard !restoring" in launch
-    will_close = block(mac, "func windowWillClose(", "func prepareForBackupRestore()")
-    ordered(will_close, "entries.removeValue(forKey: id)", "entry.selection.retire()", "retiring[client] = stopped", "entry.downloads.detach(client)")
-    assert will_close.count("entry.downloads.detach(client)") == 1
-    print("PASS queue registration balanced with reader lifecycle", flush=True)
-
-    gate = block(mac, "func prepareForBackupRestore()", "func finishBackupRestore()")
-    ordered(gate, "restoring = true", "window.close()", "await stopped.value", "await NovelReader.finishPendingDesktopPositions()")
-    assert "window.performClose" not in gate
-    launcher = block(mac, "private func restore(_ url: URL", "private func refresh()")
-    ordered(launcher, "prepareForBackupRestore()", "defer { readers?.finishBackupRestore() }",
-            "session.restoreBackup(from:", "await didRestore()")
-    ordered(mac, "func retire()", "starting?.cancel()", "for write in writes { write.cancel() }",
-            "await opened?.close()", "await starting?.value", "await write.result")
-    ordered(mac, "guard isCurrent(requestID), let session", "let write = Task", "comicWrites[id] = write")
-    print("PASS no native-reader launch during UI restore; tracked work closes and joins", flush=True)
-
-    backup = block(platform(new[BACKUP], "macOS"), "func restoreBackup(from url: URL, library: SourceLibrary, browser:", "private func restoreBackupSnapshot(")
-    assert backup.count("begin: false") == 2
-    ordered(backup, "await AuthorPlaylistFiles.shared.changingPrivacy(directory, begin: true)",
-            "try await restoreBackupSnapshot(", "begin: false", "return missing", "catch {", "begin: false", "throw error")
-    writer = block(read("before", CORE), "func commitReaderTurn(", "private func read(")
-    assert " async " not in writer
-    ordered(writer, "Task.checkCancellation()", "guard try allows", "store.turnPage(")
-    perms = block(read("before", CORE), "func changingPrivacy(", "func setDeleteAfterRead(")
-    assert "epochs[root] = UUID()" in perms and "p.generation == epochs[root]" in perms
-    assert "changing[root, default: 0] == 0" in perms
-    print("PASS macOS restore epoch is balanced; reader commit is synchronous under the epoch check", flush=True)
-
-    close = block(mac, "private func userCloseHandler", "func windowWillClose(")
-    ordered(close, "settings.adultConfirmed == true", "settings.onboarded == true, !entry.access.locked",
-            "settings.secureScreen == true || settings.appLock == true", "userCloseAction",
-            "current == token", "action()", "return false")
-    novel = platform(new[NOVEL], "macOS")
-    leave = block(novel, "private func leave()", "private func jump(")
-    ordered(leave, "guard writing else { back(); return }", "await positions.drain()", "if case .page? = error { return }", "back()")
-    assert "registerClose(nativeCloseToken, leave)" in novel and "registerClose(nativeCloseToken, nil)" in novel
-    assert "if desktopReaderWindowActions?.isCurrent() == false { return }" in novel
-    assert "for (_, task) in Array(tails.values) { await task.value }" in novel
-    print("PASS normal native close delegates to novel save/retry; restore stays forced", flush=True)
-
-    source = platform(new[DETAIL], "macOS")
-    assert "event.object == nil || (event.object as? Set<LibraryWorkID>)?.contains(work.libraryID) == true" in source
-    assert ".parkHistoryChanged" not in gate
-    print("PASS nil history refreshes details but does not classify restore", flush=True)
-
-    patch = "".join("diff --git a/{0} b/{0}\n".format(p)
-        + "".join(difflib.unified_diff(old[p].splitlines(keepends=True), new[p].splitlines(keepends=True), "a/" + p, "b/" + p))
-        for p in PATHS)
-    run = subprocess.run(["git", "apply", "--whitespace=error-all", "--numstat", "-"], input=patch.encode(), capture_output=True)
-    assert run.returncode == 0, run.stderr.decode()
-    assert set(line.split("\t")[-1] for line in run.stdout.decode().splitlines()) == set(PATHS)
-    print(run.stdout.decode().strip(), flush=True)
-    for p in PATHS:
-        def identity(value):
-            blob = value.encode()
-            return hashlib.sha1(b"blob " + str(len(blob)).encode() + b"\0" + blob).hexdigest()
-        print(p, identity(old[p]), identity(new[p]), flush=True)
-
-before, after = sys.argv[1:]
-def read(kind, path):
-    return subprocess.check_output(["git", "show", (before if kind == "before" else after) + ":" + path]).decode()
-audit(read)
-PY
+function audit(read) {
+  const results = [];
+  function check(label, condition) { if (!condition) throw Error(label); results.push(label); }
+  function block(s, begin, end) {
+    const a = s.indexOf(begin);
+    const b = s.indexOf(end, a + begin.length);
+    if (a < 0 || b < 0) throw Error(begin + " / " + end);
+    return s.slice(a, b);
+  }
+  function ordered(s, ...symbols) {
+    let i = 0;
+    return symbols.every(term => { i = s.indexOf(term, i); if (i < 0) return false; i += term.length; return true; });
+  }
+  function ios(s) {
+    const stack = [];
+    let visible = true;
+    return s.match(/[^\n]*\n|[^\n]+$/g).filter(line => {
+      const m = line.trim().match(/^#(if|elseif|else|endif)(?: (.+))?$/);
+      if (!m) return visible;
+      const on = (m[2] ?? "").includes("os(iOS)");
+      if (m[1] === "if") {
+        stack.push({ visible, taken: on });
+        visible = visible && on;
+      } else if (m[1] === "elseif" || m[1] === "else") {
+        const parent = stack.at(-1);
+        visible = parent.visible && !parent.taken && (on || m[1] === "else");
+        parent.taken ||= on || m[1] === "else";
+      } else {
+        visible = stack.pop().visible;
+      }
+      return false;
+    }).join("");
+  }
+  const p = read("after", APP), b = read("after", BACKUP);
+  const bp = read("before", APP), bn = read("after", NOVEL);
+  const core = block(b, "func restoreBackup(from url: URL, library: SourceLibrary, browser:", "public func bundledRestoreCandidate");
+  const restoreUI = block(p, "private func restore(_ url: URL", "private func refresh()");
+  check("BackupImport restored exactly to base, no global restore epoch",
+        b === read("base", BACKUP) && !b.includes("changingPrivacy") && !core.includes("authorPlaylistPermission"));
+  check("wrong-password/invalid-data: original error handling, always release reader gate, no success handling",
+        ordered(restoreUI, "prepareForBackupRestore()", "defer { readers?.finishBackupRestore() }",
+          "try await session.restoreBackup", "catch StorageError.InvalidBackup", "retryBackup = url", "return",
+          "} catch {", "failed = true; retryBackup = url", "return", "restored = true", "await didRestore()")
+        && !restoreUI.includes("changingPrivacy") && !restoreUI.includes("setIncognito"));
+  check("successful restore: applies staged archive before notifications and privacy reload",
+        ordered(core, "let missing = try await run", "withSnapshot(from: url)", "return try store.restoreBackup",
+          "library.refreshAfterRestoreInstall", "center.post(name: .parkHistoryChanged, object: nil)", "return missing")
+        && ordered(read("after", FFI), "pub fn restore_backup(", "DecodedBackup::open", "self.apply_backup("));
+  check("playlist checkpoint and Tavern authorization code left untouched",
+        stable.every(path => read("before", path) === read("after", path))
+        && read("after", PLAYLISTS).includes("p.generation == epochs[root]")
+        && read("after", MOVIE).includes("session.saveAuthorVideoPosition(value, permission: permission)")
+        && read("after", TAVERN_SESSIONS).includes("!allows(session.directory, session.permission)")
+        && read("after", TAVERN).includes("activeTavernTurns[turn.key]==turn.id"));
+  const gate = block(p, "func prepareForBackupRestore()", "func finishBackupRestore()");
+  const retire = block(p, "func retire() ->", "private final class DesktopReaderWindows");
+  check("native restore admission/cancel/join order before any restore",
+        ordered(gate, "restoring = true", "window.close()", "await stopped.value", "await NovelReader.finishPendingDesktopPositions()")
+        && !gate.includes("performClose")
+        && p.includes("guard !restoring, let settings = access.privacy")
+        && ordered(retire, "closed = true", "starting?.cancel()", "write.cancel()", "session = nil",
+          "await opened?.close()", "await starting?.value", "await write.result")
+        && p.includes("guard isCurrent(requestID), let session else { throw CancellationError() }"));
+  check("accepted novel tails joined, later detached submissions ruled out",
+        bn.includes("if desktopReaderWindowActions?.isCurrent() == false { return }")
+        && bn.includes("await NovelPositionQueue.drainTails()")
+        && bn.includes("for (_, task) in Array(tails.values) { await task.value }")
+        && ordered(bn, "await previous?.value", "while let commit = latest", "await commit(visible && active)")
+        && p.includes("!closed && request.id == id"));
+  const host = block(p, "private struct DesktopReaderHost: View", "// Keep one detail hierarchy");
+  const leave = block(bn, "private func leave()", "private func jump(");
+  check("actual delayed close checks route and session; both reader back actions use it",
+        ordered(host, "let requestID = request.id", "[weak selection] in",
+          "guard let selection, selection.request.id == requestID, selection.session === session else { return }", "close()")
+        && host.split("back: closeCurrentReader").length === 3
+        && ordered(leave, "await positions.drain()", "if case .page? = error { return }", "back()")
+        && ordered(p, "func changeChapter(_ key: ChapterKey)", "let next = DesktopReaderRequest", "request = next")
+        && ordered(p, "func replace(from request: DesktopReaderRequest)", "self.request = request"));
+  // Behavior model of the source predicate above, not Swift/UI execution.
+  const sessionA = {};
+  const routeA = { request: "A", session: sessionA };
+  function allowCallback(current) {
+    return current?.request === routeA.request && current.session === routeA.session;
+  }
+  check("delayed A-close model: A closes, chapter B/replaced session/already closed do not",
+        allowCallback(routeA) && !allowCallback({ request: "B", session: sessionA })
+        && !allowCallback({ request: "A", session: {} }) && !allowCallback(undefined));
+  check("iOS app trace byte-identical; same native resize/queue/reuse implementation",
+        ios(bp) === ios(p)
+        && block(p, "func needsNewReader(", "private struct DesktopReaderActionKey") ===
+           block(bp, "func needsNewReader(", "private struct DesktopReaderActionKey")
+        && block(p, "private func desktopDetail(", "private var libraryLayout:") ===
+           block(bp, "private func desktopDetail(", "private var libraryLayout:")
+        && p.includes("downloads.attach(client)") && p.includes("entry.downloads.detach(client)"));
+  return results;
+}
+const [,, before, after, base] = process.argv;
+const refs = { before, after, base };
+function read(stage, path) {
+  return execFileSync("git", ["show", refs[stage] + ":" + path], { encoding: "utf8" });
+}
+for (const result of audit(read)) console.log("PASS " + result);
+for (const [negativePath, mutation, expected] of [
+  [BACKUP, () => read("before", BACKUP), "BackupImport restored exactly to base, no global restore epoch"],
+  [APP, () => read("after", APP).replace("back: closeCurrentReader", "back: close"), "actual delayed close checks route and session; both reader back actions use it"],
+]) {
+  let failed = false;
+  try { audit((stage, path) => stage === "after" && path === negativePath ? mutation() : read(stage, path)); }
+  catch (error) { if (error.message !== expected) throw error; failed = true; }
+  if (!failed) throw Error("Negative control unexpectedly passed: " + negativePath);
+  console.log("PASS rejected control for " + expected);
+}
+JS
 ```
