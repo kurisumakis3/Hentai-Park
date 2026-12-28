@@ -33,8 +33,8 @@
   function readPlayerGroup(html, start) {
     const whitespace = /(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)*/y;
     const string = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/y;
-    const identifier = /[A-Za-z_$][\w$]*/y;
-    const scalar = /(?:null|true|false|undefined|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+    const keyName = /(?:[A-Za-z_$][\w$]*|0|[1-9]\d*)/y;
+    const scalar = /(?:null|true|false|undefined|0[xX][\da-fA-F]+|-?(?:(?:0|[1-9]\d*)(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?)/y;
     let cursor = start, quotedFiles = 0;
     function take(pattern) {
       pattern.lastIndex = cursor;
@@ -63,7 +63,7 @@
           if (object) {
             const quoted = take(string);
             if (quoted?.[0] === "'" && quoted.includes('\\')) throw invalidMedia();
-            key = quoted ? (isPlayerString(quoted) ? playerString(quoted) : quoted.slice(1, -1)) : take(identifier);
+            key = quoted ? (isPlayerString(quoted) ? playerString(quoted) : quoted.slice(1, -1)) : take(keyName);
             if (key === undefined) throw invalidMedia();
             expect(':');
           }
