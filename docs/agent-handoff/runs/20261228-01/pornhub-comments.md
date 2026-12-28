@@ -70,8 +70,9 @@
     "Fixtures test the adapter entry point, not the real service, HTML parser, sanitizer, Android client or current site availability. No production fix justified by this sample."
   ],
   "conflicts": [],
-  "commit_sha": null,
-  "pr_url": null,
-  "next_action": "Await OpenGhost review; investigate a different concrete mismatch only with a sanitized offline fixture."
+  "commit_sha": "eae17a521f0bdd9ec4eeb3e3eab5a672ac8da77d",
+  "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/3",
+  "next_action": "Await OpenGhost review; investigate a different concrete mismatch only with a sanitized offline fixture.",
+  "commit_sha_scope": "Immutable evidence commit. The current branch tip (report metadata only) is recorded in the PR body."
 }
 ```
