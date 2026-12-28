@@ -2,9 +2,59 @@
 
 The old Android report covers a different build. On the pinned fork, nine synthetic cases ran through the public plugin entry point. A usable result survived one unavailable detail; an unavailable-only listing did not become a false success. Neither a listing-level nor a card-level access denial was ignored. This is **not** a claim that the live site works.
 
-**Reproduction notes.** Start with the pinned `assets/runtime/park_runtime.js` and `assets/sources/pixibb.js` in a fresh JS VM per case. Inject a stub for `Park.__native.request` that only accepts mapped native GET requests and returns a synthetic body/status; reject all unexpected requests. Use a keyword with leading/trailing spaces and `+ & /?`; vary page and category. For a hit, the fixture has a `.featured__post-single .post-title a[href]` card and a synthetic article with a recognized category, an `h1`, and an `.entry-content` placeholder. No images are fetched. Use `body.search-no-results` for an explicit miss and an unmarked body for malformed input. The test matrix below states expected outcomes. No fixture files or logs are committed.
+**Historical run (9/9, ephemeral harness).** The executed command was `node -e` with the pinned source text and a temporary in-memory fixture runner as its program argument. The historical runner was not committed. It started with the pinned `assets/runtime/park_runtime.js` and `assets/sources/pixibb.js` in a fresh JS VM per case and injected a stub for `Park.__native.request` that only accepts mapped native GET requests and returns a synthetic body/status; the stub rejected all unexpected requests. The keyword had leading/trailing spaces and `+ & /?`; page and category varied. For a hit, the fixture had a `.featured__post-single .post-title a[href]` card and a synthetic article with a recognized category, an `h1`, and an `.entry-content` placeholder. No images were fetched. It used `body.search-no-results` for an explicit miss and an unmarked body for malformed input. The JSON records the test outcomes; the command below is a separate check you can rerun. No fixture files or logs are committed.
 
 `commit_sha` identifies the exact source revision exercised (no product-code changes). The draft PR records the report branch head separately.
+
+## Focused offline replay
+
+Run this from a Git checkout that already has the pinned commit and its two blobs, with Node.js installed. This command reads only those Git objects; the Node invocation receives exactly their bytes on stdin. Its native transport is a synthetic fixture that rejects any unexpected method, mode or URL. Nothing is sent to the source. I ran the same Node invocation with the pinned bytes read via the GitHub connector. Expected result: `PASS 4/4 focused offline replay`. This checks listing errors and request shape only; it does not rerun the nine-case HTML matrix.
+
+```bash
+set -o pipefail
+base_sha=e9df6b43783740a534580d86b00b71020ef22a54
+{
+  GIT_NO_LAZY_FETCH=1 git cat-file blob "$base_sha:assets/runtime/park_runtime.js" &&
+    GIT_NO_LAZY_FETCH=1 git cat-file blob "$base_sha:assets/sources/pixibb.js"
+} | node --input-type=commonjs -e 'const fs = require("node:fs"), vm = require("node:vm");
+const assert = require("node:assert/strict");
+const scripts = fs.readFileSync(0, "utf8");
+const keyword = "  Demo + & /?  ", query = "?s=Demo+%2B+%26+%2F%3F";
+const host = "https://hub.pixibb.com";
+const cases = [
+  {page: 1, status: 403, path: "/", error: "HTTP", errorStatus: 403},
+  {page: 1, status: 503, path: "/", error: "HTTP", errorStatus: 503},
+  {page: 1, status: 404, path: "/", error: "NOT_FOUND"},
+  {page: 2, status: 404, path: "/page/2/"}
+];
+(async () => {
+  for (const c of cases) {
+    const seen = [];
+    const sandbox = vm.createContext({ URL, URLSearchParams, Park: { __native: {
+      async request(o) {
+        const call = [o.method, o.mode, o.url];
+        seen.push(call);
+        assert.deepEqual(call, ["GET", "native", host + c.path + query]);
+        return {status: c.status, headers: {}, body: "Fixture HTTP response", url: o.url};
+      }
+    } } });
+    vm.runInContext(scripts, sandbox);
+    assert.equal((await sandbox.Park.setup("pixibb", {})).version, "0.0.13");
+    const r = await sandbox.Park.invoke("pixibb", "search", [{keyword, page: c.page}]);
+    assert.deepEqual(seen, [["GET", "native", host + c.path + query]]);
+    if (c.error) {
+      assert.equal(r.ok, false);
+      assert.equal(r.error.code, c.error);
+      if (c.errorStatus) assert.equal(r.error.status, c.errorStatus);
+    } else {
+      assert.equal(r.ok, true);
+      assert.deepEqual(JSON.parse(JSON.stringify(r.value)), {items: [], page: 2, hasNext: false});
+    }
+    console.log("PASS", c.page, c.status, c.error || "terminal page");
+  }
+  console.log("PASS 4/4 focused offline replay (" + process.version + ")");
+})().catch(error => { console.error(error); process.exitCode = 1; });'
+```
 
 ```json
 {
@@ -46,7 +96,6 @@ The old Android report covers a different build. On the pinned fork, nine synthe
   "tests": [
     {
       "name": "Offline public search invocation",
-      "command": "node -e '<in-memory fixture runner>'",
       "versions": "Node v24.24.0; fork runtime and generated plugin pinned to base_sha",
       "entry": "Park.setup('pixibb', {}); Park.invoke('pixibb', 'search', [{keyword, page, filters}])",
       "result": "9/9 passed, exit 0; no remote requests. HTTP transport was a strict fixture map; an unexpected URL/mode/method fails the case.",
@@ -60,7 +109,21 @@ The old Android report covers a different build. On the pinned fork, nine synthe
         "page 1 listing 404 propagates NOT_FOUND",
         "category-filtered page 2 keeps archive origin, page and encoded term",
         "403 on a candidate detail propagates"
-      ]
+      ],
+      "execution": "Historical run: Node v24.24.0 executed with -e and a temporary in-memory HTML fixture runner (Node VM, lxml with network disabled plus a limited DOM adapter). The full historical runner was not committed. The focused replay is a separate check, not a replay of these nine cases."
+    },
+    {
+      "name": "Focused offline listing replay",
+      "command": "Copy and run the full Bash block under Focused offline replay; its Node command was executed locally using the two pinned file contents from GitHub instead of the equivalent git cat-file stdin preparation.",
+      "versions": "Node v24.24.0; no packages, DOM, browser, or site connection needed",
+      "result": "4/4 passed, exit 0. Public runtime search path received one synthetic GET response per case; no real requests.",
+      "cases": [
+        "page 1: 403 remains HTTP 403",
+        "page 1: 503 remains HTTP 503",
+        "page 1: 404 returns NOT_FOUND",
+        "page 2: 404 returns an empty terminal page"
+      ],
+      "assertions": "Every case checks the exact trim/encoded keyword, page path, native mode and one-request count. The focused replay does not exercise HTML parsing."
     }
   ],
   "limitations": [
@@ -72,6 +135,6 @@ The old Android report covers a different build. On the pinned fork, nine synthe
   "commit_sha": "e9df6b43783740a534580d86b00b71020ef22a54",
   "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/4",
   "next_action": "Only revisit if new, non-sensitive evidence reproduces a specific ordinary search failure; an access restriction or server outage alone is not a parser regression.",
-  "report_snapshot_sha": "f73640fc820ea9c61e8fb3dcae223312f6785c3d"
+  "report_snapshot_sha": "c6a149fbca799fedf58a244731ac9b727b344b81"
 }
 ```
