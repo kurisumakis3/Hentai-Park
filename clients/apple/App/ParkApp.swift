@@ -175,15 +175,25 @@ private extension EnvironmentValues {
 }
 
 // Only the detached host supplies these hooks.
+enum DesktopNovelPositionState: Equatable {
+    case idle, writing, failed
+}
+
+struct DesktopNovelCloseAttempt {
+    let id = UUID()
+    let canDiscardFailure: Bool
+}
+
 struct DesktopNovelWindowHandler {
-    let close: @MainActor () -> Void
-    let holdsPosition: @MainActor () -> Bool
+    let close: @MainActor (DesktopNovelCloseAttempt) -> Void
+    let position: @MainActor () -> DesktopNovelPositionState
 }
 
 struct DesktopReaderWindowActions {
     let isCurrent: @MainActor () -> Bool
     let registerNovel: @MainActor (UUID, DesktopNovelWindowHandler?) -> Void
-    let beginUserClose: @MainActor (UUID) -> Void
+    let beginUserClose: @MainActor (UUID) -> DesktopNovelCloseAttempt?
+    let isCurrentClose: @MainActor (UUID, UUID) -> Bool
     let positionSettled: @MainActor (UUID) -> Void
     let commitComicTurn: @MainActor (PageTurn) async throws -> ReaderPageResult
 }
@@ -208,7 +218,7 @@ extension EnvironmentValues {
     private var opening: Task<Void, Never>?
     private var comicWrites = [UUID: Task<ReaderPageResult, Error>]()
     private var novelHandler: (token: UUID, reader: DesktopNovelWindowHandler)?
-    private var closeTicket = UUID()
+    private var closeTicket: UUID?
     private struct Destination {
         let request: DesktopReaderRequest
         let anchor: NovelReaderAnchor?
@@ -223,7 +233,7 @@ extension EnvironmentValues {
         guard !closed else { return }
         guard request.needsNewReader(comparedTo: self.request) else {
             waiting = nil // Refocusing A cancels a deferred request for B.
-            closeTicket = UUID()
+            closeTicket = nil
             return
         }
         propose(Destination(request: request, anchor: nil))
@@ -235,13 +245,14 @@ extension EnvironmentValues {
     }
 
     private func propose(_ destination: Destination) {
-        closeTicket = UUID() // Invalidate a previously scheduled AppKit close.
+        closeTicket = nil // New navigation cancels even an already-dispatched close.
         waiting = destination
         installIfReady()
     }
 
     private func installIfReady() {
-        guard !closed, let destination = waiting, novelHandler?.reader.holdsPosition() != true else { return }
+        let position = novelHandler?.reader.position() ?? .idle
+        guard !closed, let destination = waiting, position == .idle else { return }
         waiting = nil
         novelHandler = nil
         novelAnchor = destination.anchor
@@ -252,29 +263,47 @@ extension EnvironmentValues {
         isCurrent(id) && self.session === session && waiting == nil
     }
 
-    var userCloseAction: (UUID, @MainActor () -> Void)? {
-        guard let novelHandler else { return nil }
-        return (closeTicket, novelHandler.reader.close)
+    private func beginUserClose(requestID: UUID, owner: UUID) -> DesktopNovelCloseAttempt? {
+        guard isCurrent(requestID), let novelHandler, novelHandler.token == owner else { return nil }
+        let attempt = DesktopNovelCloseAttempt(canDiscardFailure: novelHandler.reader.position() == .failed)
+        // Record the new close before it can suspend or be deferred by AppKit.
+        waiting = nil
+        closeTicket = attempt.id
+        return attempt
+    }
+
+    func userCloseAction() -> (@MainActor () -> Void)? {
+        guard let novelHandler,
+              let attempt = beginUserClose(requestID: request.id, owner: novelHandler.token) else { return nil }
+        return { novelHandler.reader.close(attempt) }
+    }
+
+    private func isCurrentClose(requestID: UUID, owner: UUID, ticket: UUID) -> Bool {
+        isCurrent(requestID) && novelHandler?.token == owner && closeTicket == ticket
     }
 
     func actions(for requestID: UUID) -> DesktopReaderWindowActions {
         DesktopReaderWindowActions(
             isCurrent: { [weak self] in self?.isCurrent(requestID) == true },
             registerNovel: { [weak self] token, reader in
-                guard let self else { return }
-                if let reader, self.isCurrent(requestID) {
-                    self.closeTicket = UUID()
+                guard let self, self.isCurrent(requestID) else { return }
+                if let reader {
+                    if self.novelHandler?.token != token {
+                        self.closeTicket = nil
+                        self.waiting = nil
+                    }
                     self.novelHandler = (token, reader)
                 } else if self.novelHandler?.token == token {
                     self.novelHandler = nil
+                    self.closeTicket = nil
                     self.waiting = nil // Do not replay a protected reader's intent after remount.
                 }
             },
-            beginUserClose: { [weak self] token in
-                guard let self, self.isCurrent(requestID), self.novelHandler?.token == token else { return }
-                // A *new* Back / Cmd-W supersedes the queued destination; an older
-                // close completion must not cancel a later request.
-                self.waiting = nil
+            beginUserClose: { [weak self] owner in
+                self?.beginUserClose(requestID: requestID, owner: owner)
+            },
+            isCurrentClose: { [weak self] owner, ticket in
+                self?.isCurrentClose(requestID: requestID, owner: owner, ticket: ticket) == true
             },
             positionSettled: { [weak self] token in
                 guard let self, self.isCurrent(requestID), self.novelHandler?.token == token else { return }
@@ -320,6 +349,7 @@ extension EnvironmentValues {
     func retire() -> Task<Void, Never> {
         closed = true
         waiting = nil
+        closeTicket = nil
         novelHandler = nil
         let starting = opening
         let writes = Array(comicWrites.values)
@@ -385,21 +415,21 @@ extension EnvironmentValues {
         window.makeKeyAndOrderFront(nil)
     }
 
-    private func userCloseHandler(for window: NSWindow) -> (UUID, @MainActor () -> Void)? {
+    private func userCloseSelection(for window: NSWindow) -> DesktopReaderSelection? {
         guard !restoring, let entry = entries.values.first(where: { $0.window === window }),
               let settings = entry.access.privacy, settings.adultConfirmed == true,
               settings.onboarded == true, !entry.access.locked else { return nil }
         if (settings.secureScreen == true || settings.appLock == true)
             && (!entry.desktop.active || !window.isMainWindow) { return nil }
-        return entry.selection.userCloseAction
+        return entry.selection
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        guard let (token, _) = userCloseHandler(for: sender) else { return true }
-        // Let the delegate return before NovelReader.leave() can call back into AppKit.
-        Task { @MainActor [weak self, weak sender] in
-            guard let sender, let (current, action) = self?.userCloseHandler(for: sender),
-                  current == token else { return }
+        guard let selection = userCloseSelection(for: sender),
+              let action = selection.userCloseAction() else { return true }
+        // The intent is current now; defer only its dispatch out of AppKit's delegate.
+        Task { @MainActor [weak self, weak sender, weak selection] in
+            guard let sender, let selection, self?.userCloseSelection(for: sender) === selection else { return }
             action()
         }
         return false
