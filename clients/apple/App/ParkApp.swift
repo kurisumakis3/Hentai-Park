@@ -367,6 +367,8 @@ extension EnvironmentValues {
             if let sheet = window.attachedSheet { window.endSheet(sheet) }
             window.close() // Do not use the user-close delegate for a restore.
         }
+        // Closed windows now reject new work. Join their registered writes and any
+        // accepted novel positions before touching the store, without revoking unrelated permissions.
         for stopped in Array(retiring.values) { await stopped.value }
         await NovelReader.finishPendingDesktopPositions()
         return true
@@ -416,15 +418,21 @@ extension EnvironmentValues {
         let request = selection.request
         if let session = selection.session {
             let privateReading = request.incognito || access.privacy?.incognito == true
+            let requestID = request.id
+            let closeCurrentReader: () -> Void = { [weak selection] in
+                // A chapter's save may finish after this window switched to a different chapter.
+                guard let selection, selection.request.id == requestID, selection.session === session else { return }
+                close()
+            }
             Group {
                 if request.work.media == "novel" {
                     NovelReader(session: session, key: request.key, work: request.work, incognito: privateReading,
-                                locale: access.locale, showBack: true, tr: access.tr, back: close,
+                                locale: access.locale, showBack: true, tr: access.tr, back: closeCurrentReader,
                                 library: request.library, changeChapter: selection.changeChapter,
                                 navigationAnchor: $selection.novelAnchor)
                 } else {
                     PageReader(incognito: privateReading, tr: access.tr, session: session, key: request.key,
-                               work: request.work, showBack: true, back: close, library: request.library,
+                               work: request.work, showBack: true, back: closeCurrentReader, library: request.library,
                                initialPage: request.initialPage, changeChapter: selection.changeChapter)
                 }
             }

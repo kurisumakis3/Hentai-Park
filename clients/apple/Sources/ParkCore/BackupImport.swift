@@ -87,26 +87,6 @@ extension ProgressSession {
     #endif
 
     func restoreBackup(from url: URL, library: SourceLibrary, browser: RecoveryBrowser, password: String? = nil) async throws -> [RestoredSource] {
-        #if os(macOS)
-        // This actor also serializes reader commits. Advancing its epoch rejects
-        // captured writers after restore, even if that backup preserves incognito.
-        // Do not hold an actor operation open while the restore runs on its store.
-        await AuthorPlaylistFiles.shared.changingPrivacy(directory, begin: true)
-        do {
-            let missing = try await restoreBackupSnapshot(from: url, library: library, browser: browser, password: password)
-            await AuthorPlaylistFiles.shared.changingPrivacy(directory, begin: false)
-            return missing
-        } catch {
-            await AuthorPlaylistFiles.shared.changingPrivacy(directory, begin: false)
-            throw error
-        }
-        #else
-        return try await restoreBackupSnapshot(from: url, library: library, browser: browser, password: password)
-        #endif
-    }
-
-    private func restoreBackupSnapshot(from url: URL, library: SourceLibrary, browser: RecoveryBrowser,
-                                       password: String?) async throws -> [RestoredSource] {
         let reviewGeneration=RestoredReviewScope.shared.begin(directory)
         let missing = try await run { store, request in
             try BackupImportFile.withSnapshot(from: url) { local in
