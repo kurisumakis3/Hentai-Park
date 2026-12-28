@@ -2076,6 +2076,9 @@ private enum DetailDestination: Hashable, Identifiable {
   @State private var detail: SiteWork?
   @State private var work: LibraryWork?
   @State private var chapter: ChapterKey?
+  #if os(macOS)
+  @Environment(\.openDesktopReader) private var openDesktopReader
+  #endif
   @State private var novelAnchor: NovelReaderAnchor?
   @State private var previewPage: Int?
   @State private var previewsExpanded = false
@@ -2124,6 +2127,12 @@ private enum DetailDestination: Hashable, Identifiable {
       guard let ids = event.object as? Set<LibraryWorkID>, !ids.isEmpty else { return }
       if work.map({ ids.contains($0.libraryID) }) ?? true { favoriteRevision += 1 }
     }
+    #if os(macOS)
+    .onReceive(NotificationCenter.default.publisher(for: .parkHistoryChanged)) { event in
+      guard let work, let ids = event.object as? Set<LibraryWorkID>, ids.contains(work.libraryID) else { return }
+      progressAttempt += 1
+    }
+    #endif
   }
 
   @ViewBuilder private var content: some View {
@@ -2166,6 +2175,18 @@ private enum DetailDestination: Hashable, Identifiable {
         details(width: area.size.width)
       }
     }
+  }
+
+  private func openChapter(_ key: ChapterKey, of work: LibraryWork, page: Int? = nil) {
+    #if os(macOS)
+    if let openDesktopReader,
+       let request = DesktopReaderRequest(work: work, key: key, library: library, initialPage: page, incognito: incognito) {
+      openDesktopReader(request)
+      return
+    }
+    #endif
+    if let page { previewPage = page }
+    chapter = key
   }
 
   private func changeFavorite(to favorite: Bool, checkSimilar: Bool, categories: [Int64]? = nil) {
@@ -2455,7 +2476,7 @@ private enum DetailDestination: Hashable, Identifiable {
                   } else if let first = work.chapters.first {
                     let resume = work.chapters.first { $0.id == resumedChapter }
                     Button {
-                      chapter = ChapterKey(source: site.key, workId: work.workId, chapterId: (resume ?? first).id)
+                      openChapter(ChapterKey(source: site.key, workId: work.workId, chapterId: (resume ?? first).id), of: work)
                     } label: {
                       Label(tr(work.media == "video" ? "播放" : resume == nil ? "开始阅读" : "继续阅读"),
                             systemImage: work.media == "video" ? "play.fill" : "book.fill")
@@ -2571,7 +2592,7 @@ private enum DetailDestination: Hashable, Identifiable {
               if work.contentDomain != "live" {
                 SiteChapterDirectory(session: session, library: library, detail: detail, work: work, tr: tr,
                                      canDownload: work.media == "comic" || work.media == "novel" || work.media == "video" && site.nativeVideo) { row in
-                    chapter = ChapterKey(source: site.key, workId: work.workId, chapterId: row.id)
+                    openChapter(ChapterKey(source: site.key, workId: work.workId, chapterId: row.id), of: work)
                 }
               }
               if work.media == "comic", let first = work.chapters.first, !previewPager.items.isEmpty || previewPager.hasNext {
@@ -2580,8 +2601,7 @@ private enum DetailDestination: Hashable, Identifiable {
                     let page = item.index.flatMap { $0 >= 0 ? $0 : nil } ?? ordinal
                     Button {
                       let target = work.chapters.first { $0.id == resumedChapter } ?? first
-                      previewPage = page
-                      chapter = ChapterKey(source: site.key, workId: work.workId, chapterId: target.id)
+                      openChapter(ChapterKey(source: site.key, workId: work.workId, chapterId: target.id), of: work, page: page)
                     } label: {
                       VStack {
                         DetailThumbnail(session: session, library: library, source: site.key, item: item)
@@ -2737,7 +2757,7 @@ private enum DetailDestination: Hashable, Identifiable {
         previewError = nil
         detail = found
         if let startChapter, work?.chapters.contains(where: { $0.id == startChapter }) == true {
-          chapter = ChapterKey(source: site.key, workId: workId, chapterId: startChapter)
+          openChapter(ChapterKey(source: site.key, workId: workId, chapterId: startChapter), of: opened)
         }
       } catch { if !Task.isCancelled { problem = siteMessage(error) } }
     }.siteConfirmation(prompt, tr: tr)

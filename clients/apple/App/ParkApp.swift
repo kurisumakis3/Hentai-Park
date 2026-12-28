@@ -48,6 +48,7 @@ struct ParkApp: App {
     @UIApplicationDelegateAdaptor(ParkAppDelegate.self) private var delegate
     #else
     @NSApplicationDelegateAdaptor(DesktopActivation.self) private var desktop
+    @StateObject private var readerWindows = DesktopReaderWindows()
     #endif
     @StateObject private var access = LibraryAccess()
     @StateObject private var downloads = DownloadQueue()
@@ -65,11 +66,16 @@ struct ParkApp: App {
                 .tint(resolvedAccent)
             #if os(macOS)
                 .environmentObject(desktop)
+                .onAppear { desktop.access = access }
+                .environment(\.openDesktopReader, { request in
+                    readerWindows.open(request, access: access, desktop: desktop)
+                })
+                .frame(minWidth: 480, idealWidth: 1024, maxWidth: .infinity,
+                       minHeight: 360, idealHeight: 700, maxHeight: .infinity)
             #endif
         }
             .onChange(of: phase) { downloads.transition($0) }
             #if os(macOS)
-            .onChange(of: desktop.active) { access.transition($0 ? .active : .inactive) }
             .commands { LibraryCommands(access: access) }
             #else
             .onChange(of: phase) { access.transition($0) }
@@ -90,8 +96,209 @@ struct ParkApp: App {
 @MainActor private final class DesktopActivation: NSObject, NSApplicationDelegate, ObservableObject {
     @Published private(set) var active = false
 
-    func applicationDidBecomeActive(_ notification: Notification) { active = true }
-    func applicationWillResignActive(_ notification: Notification) { active = false }
+    // A reader can be the last remaining window; the shared lock follows the app,
+    // not the lifetime of an individual SwiftUI library scene.
+    weak var access: LibraryAccess?
+    func applicationDidBecomeActive(_ notification: Notification) {
+        active = true
+        access?.transition(.active)
+    }
+    func applicationWillResignActive(_ notification: Notification) {
+        active = false
+        access?.transition(.inactive)
+    }
+}
+
+
+// A transient route, never serialized (even when the system restores library windows).
+struct DesktopReaderRequest {
+    let work: LibraryWork
+    let key: ChapterKey
+    let library: SourceLibrary?
+    let initialPage: Int?
+    let incognito: Bool
+    let id = UUID()
+
+    init?(work: LibraryWork, key: ChapterKey, library: SourceLibrary?, initialPage: Int? = nil, incognito: Bool) {
+        guard work.media == "comic" || work.media == "novel" else { return nil }
+        self.work = work
+        self.key = key
+        self.library = library
+        self.initialPage = initialPage
+        self.incognito = incognito
+    }
+}
+
+private struct DesktopReaderActionKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (DesktopReaderRequest) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var openDesktopReader: (@MainActor (DesktopReaderRequest) -> Void)? {
+        get { self[DesktopReaderActionKey.self] }
+        set { self[DesktopReaderActionKey.self] = newValue }
+    }
+}
+
+@MainActor private final class DesktopReaderSelection: ObservableObject {
+    @Published var request: DesktopReaderRequest
+    init(_ request: DesktopReaderRequest) { self.request = request }
+
+    func changeChapter(_ key: ChapterKey) {
+        guard let next = DesktopReaderRequest(work: request.work, key: key,
+                                              library: request.library, incognito: request.incognito) else { return }
+        request = next
+    }
+}
+
+@MainActor private final class DesktopReaderWindows: NSObject, ObservableObject, NSWindowDelegate {
+    // Windows outlive the detail or history view that opened them. Reopening the same
+    // work focuses its reader; an explicit new chapter or preview page changes its route.
+    private var entries = [LibraryWorkID: (window: NSWindow, selection: DesktopReaderSelection)]()
+
+    func open(_ request: DesktopReaderRequest, access: LibraryAccess, desktop: DesktopActivation) {
+        guard let settings = access.privacy, settings.adultConfirmed == true,
+              settings.onboarded == true, !access.locked else { return }
+        let id = request.work.libraryID
+        if let entry = entries[id] {
+            if entry.selection.request.key != request.key || request.initialPage != nil
+                || entry.selection.request.incognito != request.incognito {
+                entry.selection.request = request
+            }
+            if entry.window.isMiniaturized { entry.window.deminiaturize(nil) }
+            entry.window.makeKeyAndOrderFront(nil)
+            return
+        }
+
+        let selection = DesktopReaderSelection(request)
+        let screen = NSApp.keyWindow?.screen?.visibleFrame.size ?? NSScreen.main?.visibleFrame.size
+        let size = NSSize(width: min(880, (screen?.width ?? 1024) * 0.84),
+                          height: min(720, (screen?.height ?? 800) * 0.82))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                              backing: .buffered, defer: false)
+        window.title = access.tr("阅读")
+        window.isReleasedWhenClosed = false
+        window.isRestorable = false
+        window.delegate = self
+        window.contentViewController = NSHostingController(rootView: DesktopReaderHost(
+            selection: selection, access: access, desktop: desktop, close: { [weak window] in window?.performClose(nil) }))
+        window.contentMinSize = NSSize(width: 360, height: 300)
+        window.setContentSize(size)
+        window.center()
+        entries[id] = (window, selection)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow,
+              let id = entries.first(where: { $0.value.window === window })?.key else { return }
+        window.contentViewController = nil
+        entries.removeValue(forKey: id)
+        NotificationCenter.default.post(name: .parkHistoryChanged, object: Set([id]))
+    }
+}
+
+@MainActor private struct DesktopReaderHost: View {
+    @ObservedObject var selection: DesktopReaderSelection
+    @ObservedObject var access: LibraryAccess
+    @ObservedObject var desktop: DesktopActivation
+    let close: () -> Void
+    @State private var mainWindow = false
+    @State private var session: ProgressSession?
+    @State private var novelAnchor: NovelReaderAnchor?
+    @State private var failed = false
+    @State private var attempt = 0
+
+    var body: some View {
+        Group {
+            if let settings = access.privacy, settings.adultConfirmed == true,
+               settings.onboarded == true, !access.locked {
+                let active = desktop.active && mainWindow
+                let hidden = !active && (settings.secureScreen == true || settings.appLock == true)
+                content
+                    .environment(\.scenePhase, active ? .active : .inactive)
+                    .environment(\.privacyObscured, hidden)
+                    .environment(\.blurCovers, settings.blurCovers == true)
+                    .environment(\.autoTranslateContent, settings.autoTranslateContent == true)
+                    .environment(\.dataSavingMode, settings.savingMode)
+                    .opacity(hidden ? 0 : 1).accessibilityHidden(hidden).allowsHitTesting(!hidden)
+                    .task(id: attempt) { await openSession() }
+            } else {
+                VStack {
+                    Text(access.tr("HentaiPark 已锁定")).foregroundStyle(.secondary)
+                    if access.locked && access.privacy?.adultConfirmed == true {
+                        Button(access.tr(access.failed ? "重试" : "解锁")) { Task { await access.unlock() } }
+                            .disabled(access.busy)
+                    }
+                }
+            }
+        }
+        .frame(minWidth: 360, maxWidth: .infinity, minHeight: 300, maxHeight: .infinity)
+        .background(DesktopWindowActivity(main: $mainWindow))
+        .preferredColorScheme(access.colorScheme)
+        .tint(access.privacy?.seedColor.flatMap { $0 == 0 ? nil : Color(parkRGB: $0) })
+        .onDisappear {
+            let opened = session
+            session = nil
+            Task { await opened?.close() }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let request = selection.request
+        if let session {
+            let privateReading = request.incognito || access.privacy?.incognito == true
+            if request.work.media == "novel" {
+                NovelReader(session: session, key: request.key, work: request.work, incognito: privateReading,
+                            locale: access.locale, showBack: true, tr: access.tr, back: close,
+                            library: request.library, changeChapter: selection.changeChapter, navigationAnchor: $novelAnchor)
+                    .id(request.id)
+            } else {
+                PageReader(incognito: privateReading, tr: access.tr, session: session, key: request.key,
+                           work: request.work, showBack: true, back: close, library: request.library,
+                           initialPage: request.initialPage, changeChapter: selection.changeChapter)
+                    .id(request.id)
+            }
+        } else if failed {
+            VStack {
+                Text(access.tr("加载失败"))
+                Button(access.tr("重试")) { attempt += 1 }
+            }
+        } else { ParkPageLoading() }
+    }
+
+    private func openSession() async {
+        guard session == nil else { return }
+        failed = false
+        do {
+            let opened = try await ProgressSession.openApplicationLibrary()
+            guard !Task.isCancelled else { await opened.close(); return }
+            session = opened
+        } catch { if !Task.isCancelled { failed = true } }
+    }
+}
+
+// Keep one detail hierarchy while resizing; do not discard its scroll/selection state
+// by exchanging the whole split view for a different navigation stack at a breakpoint.
+@available(macOS 13.0, *)
+private struct DesktopLibrarySplit<Sidebar: View, Detail: View>: View {
+    let wide: Bool
+    let sidebar: Sidebar
+    let detail: Detail
+    @State private var visibility: NavigationSplitViewVisibility
+
+    init(wide: Bool, @ViewBuilder sidebar: () -> Sidebar, @ViewBuilder detail: () -> Detail) {
+        self.wide = wide
+        self.sidebar = sidebar()
+        self.detail = detail()
+        _visibility = State(initialValue: wide ? .all : .detailOnly)
+    }
+
+    var body: some View {
+        NavigationSplitView(columnVisibility: $visibility) { sidebar } detail: { detail }
+            .onChange(of: wide) { visibility = $0 ? .all : .detailOnly }
+    }
 }
 
 @MainActor private struct DesktopWindowActivity: NSViewRepresentable {
@@ -592,6 +799,9 @@ private enum LibraryDestination {
     @State private var retry = 0
     @Binding var destination: LibraryDestination?
     @State private var novelAnchor: NovelReaderAnchor?
+    #if os(macOS)
+    @Environment(\.openDesktopReader) private var openDesktopReader
+    #endif
     @State private var expandedDownloads = Set<LibraryWorkID>()
     @State private var downloadMode = "list"
     @State private var savingDownloadMode = false
@@ -627,8 +837,8 @@ private enum LibraryDestination {
         }
     }
 
-    @ViewBuilder private var wideDetailCanvas: some View {
-        if group == 3 {
+    @ViewBuilder private func detailCanvas(splitSettings: Bool) -> some View {
+        if group == 3 && splitSettings {
             HStack(spacing: 0) {
                 section(3).frame(width: textSize.isAccessibilityCategory ? 360 : 300)
                 Divider()
@@ -649,46 +859,69 @@ private enum LibraryDestination {
         }
     }
 
+    @available(iOS 16.0, macOS 13.0, *)
+    private var nativeSidebar: some View {
+        List(selection: Binding<Int?>(
+            get: { group },
+            set: { if let value = $0 { choose(value) } }
+        )) {
+            ForEach(labels.indices, id: \.self) { index in rootLabel(index).tag(index) }
+        }
+        .listStyle(.sidebar)
+        .navigationTitle(Text(verbatim: "HentaiPark"))
+        #if os(macOS)
+        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 260)
+        #endif
+    }
+
+    private var legacySidebar: some View {
+        List {
+            ForEach(labels.indices, id: \.self) { index in
+                Button { choose(index) } label: { rootLabel(index) }
+                    .accessibilityAddTraits(group == index ? [.isSelected] : [])
+            }
+        }.listStyle(.sidebar).frame(width: 190)
+    }
+
+    #if os(macOS)
+    private func desktopDetail(wide: Bool) -> some View {
+        GeometryReader { pane in
+            VStack(spacing: 0) {
+                if !wide && destination == nil { sectionPicker }
+                // Use the detail pane's actual width after the sidebar, not the window width.
+                detailCanvas(splitSettings: wide && pane.size.width >= (textSize.isAccessibilityCategory ? 900 : 720))
+            }
+        }
+    }
+    #endif
+
     private var libraryLayout: some View {
         GeometryReader { geometry in
             let fitsColumns = geometry.size.width >= (textSize.isAccessibilityCategory ? 1024 : 740)
-            #if os(iOS)
-            let wide = UIDevice.current.userInterfaceIdiom == .pad && fitsColumns
+            #if os(macOS)
+            if #available(macOS 13.0, *) {
+                DesktopLibrarySplit(wide: fitsColumns) { nativeSidebar } detail: {
+                    desktopDetail(wide: fitsColumns)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    if fitsColumns { legacySidebar; Divider() }
+                    desktopDetail(wide: fitsColumns)
+                }
+            }
             #else
-            let wide = fitsColumns
-            #endif
-            if wide {
-                if #available(iOS 16.0, macOS 13.0, *) {
-                    NavigationSplitView {
-                        List(selection: Binding<Int?>(
-                            get: { group },
-                            set: { if let value = $0 { choose(value) } }
-                        )) {
-                            ForEach(labels.indices, id: \.self) { index in
-                                rootLabel(index).tag(index)
-                            }
-                        }
-                        .listStyle(.sidebar)
-                        .navigationTitle(Text(verbatim: "HentaiPark"))
-                        #if os(macOS)
-                        .navigationSplitViewColumnWidth(min: 180, ideal: 210, max: 260)
-                        #endif
-                    } detail: {
-                        wideDetailCanvas
-                    }
+            if UIDevice.current.userInterfaceIdiom == .pad && fitsColumns {
+                if #available(iOS 16.0, *) {
+                    NavigationSplitView { nativeSidebar } detail: { detailCanvas(splitSettings: true) }
                 } else {
                     HStack(spacing: 0) {
-                        List {
-                            ForEach(labels.indices, id: \.self) { index in
-                                Button { choose(index) } label: { rootLabel(index) }
-                                    .accessibilityAddTraits(group == index ? [.isSelected] : [])
-                            }
-                        }.listStyle(.sidebar).frame(width: 190)
+                        legacySidebar
                         Divider()
-                        wideDetailCanvas
+                        detailCanvas(splitSettings: true)
                     }
                 }
             } else { compact }
+            #endif
         }
     }
 
@@ -712,6 +945,12 @@ private enum LibraryDestination {
         .sheet(item: $presentedHistory) { scope in
             if let session = model.session {
                 HistoryShelf(session: session, model: model, locale: access.locale, incognito: access.privacy?.incognito == true, tr: access.tr, scope: scope, resume: { work,chapter in
+                    #if os(macOS)
+                    if openReadingWindow(work, chapter) {
+                        presentedHistory = nil
+                        return
+                    }
+                    #endif
                     historyNovelAnchor=nil
                     historyReader = work.source=="tavern-session" ? .tavernHistory(work.workId) : .chapter(ChapterKey(source:work.source,workId:work.workId,chapterId:chapter))
                 })
@@ -1472,7 +1711,23 @@ private enum LibraryDestination {
     private func showDetails(_ work:LibraryWork){
         destination = work.source=="tavern-session" ? .tavernHistory(work.workId):.work(work)
     }
+    #if os(macOS)
+    private func openReadingWindow(_ work: LibraryWork, _ chapter: String) -> Bool {
+        let offline = work.downloaded && !work.invalidDownload && work.chapters.contains { $0.id == chapter }
+        let library = offline ? nil : InstalledSources.library
+        guard offline || library != nil, let openDesktopReader,
+              let request = DesktopReaderRequest(work: work,
+                  key: ChapterKey(source: work.source, workId: work.workId, chapterId: chapter),
+                  library: library, incognito: access.privacy?.incognito == true) else { return false }
+        openDesktopReader(request)
+        return true
+    }
+    #endif
+
     private func open(_ work: LibraryWork, _ chapter: String) {
+        #if os(macOS)
+        if openReadingWindow(work, chapter) { return }
+        #endif
         if work.source=="tavern-session"{destination = .tavernHistory(work.workId);return}
         destination = .chapter(ChapterKey(source: work.source, workId: work.workId, chapterId: chapter))
     }
