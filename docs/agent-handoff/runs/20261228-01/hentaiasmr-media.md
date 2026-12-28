@@ -2,60 +2,235 @@
 {
   "run_id": "20261228-01",
   "task_id": "hentaiasmr-media",
-  "status": "draft_pr_open_review_fix_verified_offline",
+  "status": "changes_requested_counterexample_reproduced_offline",
   "base_sha": "e9df6b43783740a534580d86b00b71020ef22a54",
+  "commit_sha": "11a28ed25afc17d85fff4321fca0d65be255ce49",
+  "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/2",
+  "review_request": "https://github.com/kurisumakis3/Hentai-Park/pull/2#issuecomment-8143614361",
   "claims": [
     "assets/sources/hentaiasmr.js",
     "assets/sources/index.json",
     "docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md"
-  ],
-  "evidence": [
-    "tests/site-report.md:4,14 records a dirty historical v0.0.6 run with media UNSUPPORTED; the pinned base is v0.0.7. f2a772dab54 changed default sorting and blank cover handling. No current upstream cause is established.",
-    "At the pinned base, assets/sources/hentaiasmr.js:157–175 skipped an explicitly empty single-file placeholder only when it was the sole playlist entry; a bare placeholder could hide another, supported entry. Both orders reproduced in neutral fixtures.",
-    "Review of 9c3a11badc4615c1e00f85fbc21e2abb8c44acc9 found that its file-match count alone also skipped objects containing a second null file or a numeric subtitle file. We reproduced those regressions, and analogous numeric subtitle and extra-metadata cases.",
-    "assets/sources/hentaiasmr.js:163–172 now retains the existing single-entry compatibility, while mixed lists only skip a fully matched bare blank-file object (optional whitespace/trailing comma). Multiproperty blanks retain the baseline rejection. Empty-only playlists remain UNSUPPORTED. No URL, permissions, fallback or access change.",
-    "docs/SOURCE_API.md:366 defines stable voice directory nodes, track playback via videos, and associated resource resolution via voiceResource. Script and catalog retain v0.0.8; the catalog was not rewritten for this review."
   ],
   "changed_paths": [
     "assets/sources/hentaiasmr.js",
     "assets/sources/index.json",
     "docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md"
   ],
-  "tests": [
-    {
-      "environment": "OpenAI cloud Linux, Node v24.24.0. No external content, player, or device contacted.",
-      "setup": "From a local checkout of this draft branch with its commit history and Node 24+, run the command below with bash from the repository root. All three revisions are immutable ancestors of the report; no checkout switch or dependency installation. To replay directly from this report, run replay_from_report instead.",
-      "replay_from_report": "python3 -c 'import json; p=\"docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md\"; s=open(p,encoding=\"utf-8\").read(); print(json.loads(s.split(\"\\n\",1)[1].rsplit(\"\\n\",2)[0])[\"tests\"][0][\"command\"])' | bash",
-      "command": "set -euo pipefail\nrun_fixture() {\n  git show \"$1:assets/sources/hentaiasmr.js\" |\n    node --permission --input-type=commonjs -e 'const assert = require(\"node:assert/strict\");\nconst {readFileSync} = require(\"node:fs\");\nconst vm = require(\"node:vm\");\nconst profile = process.argv[1];\nassert.ok([\"base\", \"review\", \"fixed\"].includes(profile));\nlet source, title = \"Neutral fixture\", transportCalls = 0;\nclass OfflineURL extends URL {\n  constructor(value, base) {\n    if (base) {\n      assert.match(value, /^(?:$|\\/[a-z]+\\.[a-z0-9]+)$/);\n      super(value, \"https://fixture.invalid/\");\n    } else {\n      super(value);\n    }\n    assert.equal(this.hostname, \"fixture.invalid\");\n  }\n}\nconst Park = {\n  register(value) { source = value; },\n  error(code) { return Object.assign(new Error(code), {code}); },\n  html: {\n    parse() { return {querySelector(s) { return s.startsWith(\"h1\") ? title : null; }, querySelectorAll() { return []; }}; },\n    text(value) { return value || \"\"; },\n  },\n  crypto: {md5Hex(values) { return values.map((_, i) => String(i).padStart(32, \"0\")); }},\n};\nvm.runInNewContext(readFileSync(0, \"utf8\"), {Park, URL: OfflineURL},\n  {timeout: 1000, codeGeneration: {strings: false, wasm: false}});\nsource.http = Object.freeze({\n  get() { transportCalls++; throw new Error(\"Transport is disabled\"); },\n});\nconst key = \"fixture\", row = fields => \"playlist.push({\" + fields + \"});\";\nconst blank = row('\\''file:\"\"'\\''), tone = row('\\''file:\"/tone.mp3\"'\\'');\nconst captioned = row('\\''file:\"/tone.mp3\",tracks:[{file:\"/caption.vtt\"}]'\\'');\nconst codes = {\n  ok: \"OK\", captions: \"OK_WITH_CAPTION\", parse: \"PARSE\", unsupported: \"UNSUPPORTED\",\n};\nconst {ok, captions, parse, unsupported: unsup} = codes;\n// Expected product outcome, plus any known deviation on the pinned/reviewed blobs.\nconst samples = [\n  {name:\"single-supported\", html:tone, fixed:ok},\n  {name:\"empty-before-track\", html:blank+tone, fixed:ok, base:unsup},\n  {name:\"empty-after-track\", html:tone+blank, fixed:ok, base:unsup},\n  {name:\"two-empties-before-track\", html:blank+blank+tone, fixed:ok, base:unsup},\n  {name:\"blank-with-quoted-caption\", html:row('\\''file:\"\",tracks:[{file:\"/caption.vtt\"}]'\\'')+tone, fixed:unsup},\n  {name:\"unsupported-with-valid\", html:row('\\''file:\"/tone.bin\"'\\'')+tone, fixed:unsup},\n  {name:\"malformed-and-valid\", html:row('\\''title:\"missing file\"'\\'')+tone, fixed:parse},\n  {name:\"one-empty\", html:blank, fixed:unsup, detail:true},\n  {name:\"two-empty\", html:blank+blank, fixed:unsup},\n  {name:\"no-blocks\", html:\"\", fixed:unsup},\n  {name:\"captioned\", html:captioned, fixed:captions},\n  {name:\"captioned-after-empty\", html:blank+captioned, fixed:captions, base:unsup},\n  {name:\"blank-plus-null-file\", html:row('\\''file:\"\",file:null'\\'')+tone, fixed:unsup, review:ok},\n  {name:\"blank-plus-numeric-track-file\", html:row('\\''file:\"\",tracks:[{file:7}]'\\'')+tone, fixed:unsup, review:ok},\n  {name:\"blank-plus-numeric-subtitle-field\", html:row('\\''file:\"\",subtitle:7'\\'')+tone, fixed:unsup, review:ok},\n  {name:\"bare-whitespace-trailing-comma\", html:row('\\''\\n file  :  \"\" , \\n'\\'')+tone, fixed:ok, base:unsup},\n  {name:\"single-blank-with-metadata\", html:row('\\''file:\"\",title:\"pending\"'\\''), fixed:unsup, detail:true},\n  {name:\"mixed-blank-with-metadata\", html:row('\\''file:\"\",title:\"pending\"'\\'')+tone, fixed:unsup, review:ok},\n  {name:\"unnamed-page\", html:blank+tone, fixed:parse, noTitle:true},\n  {name:\"single-player-placeholder\", html:'\\''jwplayer(\"player\").setup({file:\"\"});'\\'', fixed:unsup, detail:true},\n];\nasync function observe(fixture) {\n  title = fixture.noTitle ? \"\" : \"Neutral fixture\";\n  source.page = async () => fixture.html;\n  let directory;\n  try { directory = await source.voiceDirectory(key, key); }\n  catch (error) {\n    if (!error.code) throw error;\n    await assert.rejects(source.videos(key, \"\"), e => e.code === error.code);\n    if (fixture.detail) assert.equal((await source.detail(key)).voiceRoot.type, \"directory\");\n    return error.code;\n  }\n  assert.equal(directory.hasNext, false);\n  const audio = directory.items.filter(item => item.type === \"audio\");\n  const subtitles = directory.items.filter(item => item.type === \"subtitle\");\n  assert.equal(audio.length, 1);\n  assert.equal(directory.items.length, 1 + subtitles.length);\n  assert.ok(subtitles.length <= 1);\n  assert.equal(audio[0].subtitleIds.length, subtitles.length);\n  const resources = await source.videos(key, audio[0].id);\n  assert.equal(resources.length, 1);\n  assert.equal(resources[0].format, \"mp3\");\n  if (!subtitles.length) return ok;\n  assert.equal(audio[0].subtitleIds[0], subtitles[0].id);\n  assert.equal((await source.voiceResource(key, subtitles[0].id)).format, \"vtt\");\n  return captions;\n}\n(async () => {\n  let productOK = 0, verified = 0;\n  for (const fixture of samples) {\n    const actual = await observe(fixture), expected = fixture[profile] || fixture.fixed;\n    if (actual === fixture.fixed) productOK++;\n    if (actual === expected) verified++;\n    console.log(fixture.name + \": \" + actual + (actual === expected ? \"\" : \" (expected \" + expected + \")\"));\n  }\n  console.log(profile + \": \" + productOK + \"/\" + samples.length +\n    \" desired outcomes; \" + verified + \"/\" + samples.length +\n    \" profile checks; transport calls \" + transportCalls);\n  assert.equal(verified, samples.length);\n  assert.equal(transportCalls, 0);\n})().catch(error => { console.error(error.name); process.exitCode = 1; });' \"$2\"\n}\nrun_fixture e9df6b43783740a534580d86b00b71020ef22a54 base\nrun_fixture 9c3a11badc4615c1e00f85fbc21e2abb8c44acc9 review\nrun_fixture 565510cb4a57f8277ccaf1ac91794cc26bd9c23f fixed\n",
-      "method": "Reads pinned source bytes from Git; the cloud check passed each matching blob to the same program over stdin. VM captures Park.register, stubs the page and title/DOM, and exposes no network API. Any plugin transport call throws and is counted. Only a reserved, non-resolving test origin and inert relative file names enter the URL mock. No media bytes or identifiers are printed.",
-      "result": {
-        "pinned_base": "15/20 desired outcomes; 20/20 expected profile outcomes; zero transport calls.",
-        "reviewed_head": "16/20 desired outcomes; 20/20 expected profile outcomes; zero transport calls. A blank object with a null file, numeric track file, numeric subtitle field, or extra metadata incorrectly returned its valid neighbor.",
-        "corrected_commit": "20/20 desired outcomes; 20/20 expected profile outcomes; zero transport calls. All four mixed malformed/extra-field objects retain UNSUPPORTED; valid tracks and subtitle associations resolve in the neutral mock; legacy empty details stay available."
+  "this_round": {
+    "changed_paths": [
+      "docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md"
+    ],
+    "parser_or_catalog_changed": false,
+    "tested_head_sha": "11a28ed25afc17d85fff4321fca0d65be255ce49",
+    "commit_sha_meaning": "The source revision tested, not the subsequent report-only commit."
+  },
+  "evidence": [
+    "The original correction allows a titled page to skip a bare empty file group adjacent to a real supported track. Its historical 20 cases still pass on the reviewed source. This is not a blanket guarantee that a primary exists.",
+    "At the tested head, readWork collects quoted file fields without checking nesting. Null is not a quoted file value. After the separate blank group is skipped, a nested caption file or an inert metadata file can become the only candidate and be returned as the primary. A plain filename in an arbitrary field was not tested; the two inputs below specifically contain nested file keys.",
+    "Both entry points reject all four mixed fixtures at base; both return data for all four at head. None of the four fixtures contains a genuine primary. The base rejection is caused by the separate blank group; it does not establish general correctness of the base parser."
+  ],
+  "counterexample": {
+    "target": "A titled page with no genuine primary must not yield a playable audio directory entry or an MP3 descriptor. Either order is tested, with identical input bytes on both revisions.",
+    "entry_points": {
+      "directory": "voiceDirectory(\"fixture\",\"fixture\")",
+      "videos": "videos(\"fixture\", returned audio ID), or videos(\"fixture\",\"\") when the directory throws"
+    },
+    "source_blobs": {
+      "base": "e9ba5077a648ac3f76cc1c7ab30882e20507617e",
+      "head": "6affb28c8e2211af616b55ee4d9f7fa3c8fd6093"
+    },
+    "cases": [
+      {
+        "id": "caption/blank-first",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"\"});playlist.push({file:null,tracks:[{kind:\"captions\",file:\"/caption.mp3\"}]});</script>",
+        "base_output": "unsupported",
+        "head_output": "caption"
+      },
+      {
+        "id": "caption/blank-last",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:null,tracks:[{kind:\"captions\",file:\"/caption.mp3\"}]});playlist.push({file:\"\"});</script>",
+        "base_output": "unsupported",
+        "head_output": "caption"
+      },
+      {
+        "id": "metadata/blank-first",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"\"});playlist.push({file:null,meta:{file:\"/note.mp3\"}});</script>",
+        "base_output": "unsupported",
+        "head_output": "metadata"
+      },
+      {
+        "id": "metadata/blank-last",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:null,meta:{file:\"/note.mp3\"}});playlist.push({file:\"\"});</script>",
+        "base_output": "unsupported",
+        "head_output": "metadata"
+      }
+    ],
+    "outputs": {
+      "unsupported": {
+        "voiceDirectory": {
+          "error": {
+            "code": "UNSUPPORTED",
+            "message": "媒体格式不支持"
+          }
+        },
+        "videos": {
+          "error": {
+            "code": "UNSUPPORTED",
+            "message": "媒体格式不支持"
+          }
+        }
+      },
+      "caption": {
+        "voiceDirectory": {
+          "value": {
+            "items": [
+              {
+                "id": "fixture/t/00000000000000000000000000000000",
+                "name": "Track 1.mp3",
+                "type": "audio",
+                "subtitleIds": []
+              }
+            ],
+            "hasNext": false
+          }
+        },
+        "videos": {
+          "value": [
+            {
+              "url": "https://fixture.invalid/caption.mp3",
+              "format": "mp3",
+              "label": "原画",
+              "preferred": true,
+              "headers": {
+                "Referer": "https://hentaiasmr.moe/"
+              }
+            }
+          ]
+        }
+      },
+      "metadata": {
+        "voiceDirectory": {
+          "value": {
+            "items": [
+              {
+                "id": "fixture/t/00000000000000000000000000000000",
+                "name": "Track 1.mp3",
+                "type": "audio",
+                "subtitleIds": []
+              }
+            ],
+            "hasNext": false
+          }
+        },
+        "videos": {
+          "value": [
+            {
+              "url": "https://fixture.invalid/note.mp3",
+              "format": "mp3",
+              "label": "原画",
+              "preferred": true,
+              "headers": {
+                "Referer": "https://hentaiasmr.moe/"
+              }
+            }
+          ]
+        }
       }
     },
+    "output_schema": "Map each case’s base_output/head_output to outputs. value is the exact returned object/array; error gives the thrown code and message. Relative paths are resolved under the inert https://fixture.invalid/ origin by the offline URL stub. The all-zero suffix is the deterministic ID stub. The static Referer is part of the descriptor, not a request.",
+    "new_suite": {
+      "base": {
+        "cases": 4,
+        "desired_rejections": 4,
+        "false_audio_descriptors": 0,
+        "matched_recorded_observations": 4,
+        "transport_calls": 0
+      },
+      "head": {
+        "cases": 4,
+        "desired_rejections": 0,
+        "false_audio_descriptors": 4,
+        "matched_recorded_observations": 4,
+        "transport_calls": 0
+      }
+    },
+    "exact_replay": {
+      "requirements": "Bash, Node 24+, and a local checkout containing both Git revisions. Save the separately supplied neutral file under the ignored test/ directory; there is no tracked runner or fixture file. No install, live page, account, player, or network is used.",
+      "file": "test/openghost-pr2-replay.cjs",
+      "bytes": 4456,
+      "sha256": "d7d6ac85d18291f1490dba3d7a370aee0966eaf07bf7e0900ce04fab377f49ea",
+      "verify_file": "printf '%s  %s\\n' d7d6ac85d18291f1490dba3d7a370aee0966eaf07bf7e0900ce04fab377f49ea test/openghost-pr2-replay.cjs | sha256sum -c -",
+      "commands": [
+        "git show e9df6b43783740a534580d86b00b71020ef22a54:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-replay.cjs base",
+        "git show 11a28ed25afc17d85fff4321fca0d65be255ce49:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-replay.cjs head"
+      ],
+      "exits": "Without flags, 0 means the observed snapshots matched the pinned results, not that the product passed. Append --require-rejection to each command: base exits 0, head exits 1. Either command prints all four directory and videos results as JSON.",
+      "checkout_only_classification": {
+        "requires": "Alternative when the separate file is unavailable: from this report revision at repository root use Bash, jq, sed, Git history and Node 24+. Only the archived observer is loaded from its immutable parent report; its old samples are replaced with this report’s four inert case records. The inherited profile label review denotes the tested head in this fallback. This prints classifications, not full descriptor objects.",
+        "command": "R=docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md\nA=11a28ed25afc17d85fff4321fca0d65be255ce49\n{\n  git show \"$A:$R\" | sed '1d;$d' | jq -r --slurpfile now <(sed '1d;$d' \"$R\") '.tests[0].command | split(\"\\nrun_fixture \")[0] | sub(\"const samples = \\\\[.*?\\\\n\\\\];\"; \"const samples = \" + ($now[0].counterexample.cases | map({name:.id, html, fixed:\"UNSUPPORTED\", review:\"OK\"}) | tojson) + \";\"; \"m\")'\n  printf 'run_fixture %s base\\nrun_fixture %s review\\n' e9df6b43783740a534580d86b00b71020ef22a54 \"$A\"\n} | bash",
+        "expected": "base: 4/4 desired outcomes; 4/4 profile checks; transport calls 0. review (tested head): 0/4 desired outcomes; 4/4 profile checks; transport calls 0. Each base row is UNSUPPORTED and each head row is OK (one audio entry, no subtitle, one MP3 descriptor)."
+      }
+    }
+  },
+  "tests": [
     {
-      "command": "git show 565510cb4a57f8277ccaf1ac91794cc26bd9c23f:assets/sources/hentaiasmr.js | node --check -",
-      "result": "Patched source syntax passed via stdin."
+      "suite": "Previously recorded 20 neutral cases, archived in report at 11a28ed25afc17d85fff4321fca0d65be255ce49",
+      "environment": "OpenAI cloud Linux; Node v24.24.0; zero transport calls for every profile.",
+      "results": [
+        {
+          "revision": "e9df6b43783740a534580d86b00b71020ef22a54",
+          "desired": 15,
+          "total": 20,
+          "recorded_profile_matches": 20,
+          "desired_failures": [
+            "empty-before-track",
+            "empty-after-track",
+            "two-empties-before-track",
+            "captioned-after-empty",
+            "bare-whitespace-trailing-comma"
+          ]
+        },
+        {
+          "revision": "9c3a11badc4615c1e00f85fbc21e2abb8c44acc9",
+          "desired": 16,
+          "total": 20,
+          "recorded_profile_matches": 20,
+          "desired_failures": [
+            "blank-plus-null-file",
+            "blank-plus-numeric-track-file",
+            "blank-plus-numeric-subtitle-field",
+            "mixed-blank-with-metadata"
+          ]
+        },
+        {
+          "revision": "565510cb4a57f8277ccaf1ac91794cc26bd9c23f",
+          "same_source_blob_at": "11a28ed25afc17d85fff4321fca0d65be255ce49",
+          "desired": 20,
+          "total": 20,
+          "recorded_profile_matches": 20,
+          "desired_failures": []
+        }
+      ],
+      "scope": "Historical corpus only. It tested malformed neighbors next to a genuine supported track, not the four cases above with no primary. Do not aggregate this with any previous unenumerated “24/24” claim."
     },
     {
-      "command": "git diff --no-index --check (pinned and corrected sources, plus source index, using in-memory file descriptors)",
-      "result": "Exit 0, zero whitespace diagnostics; generated fenced JSON parsed and replay shell syntax checked."
+      "suite": "Four new mixed/no-primary neutral cases",
+      "observations": "See counterexample.cases, outputs and new_suite. These inputs independently instantiate the reported pattern; they are not claimed to be a byte-for-byte copy of undisclosed historical fixtures."
     },
     {
-      "command": "JSON.parse and compare every parsed manifest entry",
-      "result": "Only the hentaiasmr version differs from the pinned base (0.0.7 → 0.0.8). The review correction did not modify the manifest."
+      "suite": "Catalog and syntax",
+      "observation": "Both pinned scripts parse. Across the 102 catalog entries only hentaiasmr.version differs between pinned base and head: 0.0.7 to 0.0.8. Those files were not changed by this report revision."
     }
   ],
-  "limitations": [
-    "Local neutral fixtures only. The previous live UNSUPPORTED report is not attributed to this edge case. An empty or unavailable title may correctly return UNSUPPORTED.",
-    "No live-site sweep, media playback or full client build; this does not claim to restore live playback."
-  ],
   "conflicts": [
-    "Independent review #2 reopened malformed and additional-field blank objects at 9c3a11badc4615c1e00f85fbc21e2abb8c44acc9. The reported behavior was reproduced and addressed in the corrected commit above; independent recheck remains pending."
+    "The old PR body asserted an earlier independent 24/24 pass while the tracked report said re-review was pending. No case manifest and per-case output tying that specific 24/24 to the reviewed source and these inputs was present in the PR, report or review threads inspected. Treat it as an unverified historical claim, not a passing result or acceptance.",
+    "The observed 20/20 on the old suite and 0/4 desired rejections on the new suite are compatible: the inputs differ. OpenGhost requested changes; no new approval or parser correction is claimed."
   ],
-  "commit_sha": "565510cb4a57f8277ccaf1ac91794cc26bd9c23f",
-  "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/2",
-  "next_action": "Independently replay the offline regression cases and review the draft. No merge, upstream action or release."
+  "limitations": [
+    "Only sanitized local data in a VM with a title/DOM stub, deterministic ID stub, reserved origin and disabled transport. The HTML scripts are parsed as inert strings, not evaluated. The descriptor is returned metadata, not evidence of playback.",
+    "No live source, network media, account, access checks, device, client build or player were exercised. This finding does not establish the cause of the older v0.0.6 site-report UNSUPPORTED entry or what the site serves today."
+  ],
+  "next_action": "OpenGhost can replay the exact boundary on the two pinned source blobs. Keep the PR in draft; no parser edit, merge, upstream action or release in this round."
 }
 ```
