@@ -19,6 +19,79 @@
     {key: 'tag', label: '标签', type: 'text', default: ''},
   ];
 
+  const invalidMedia = () => Park.error('PARSE', '媒体数据无效');
+  const unsupportedMedia = () => Park.error('UNSUPPORTED', '媒体格式不支持');
+  const isPlayerString = value => typeof value === 'string' && value[0] === '"';
+  const fields = (object, key) => (object?.fields || []).filter(field => field[0] === key).map(field => field[1]);
+
+  function playerString(value) {
+    if (!isPlayerString(value)) return undefined;
+    try { return JSON.parse(value); } catch (_) { throw invalidMedia(); }
+  }
+
+  // 仅扫描播放器的字面量数据：字符串中的括号和注释不改变字段层级，不执行页面脚本。
+  function readPlayerGroup(html, start) {
+    const whitespace = /(?:\s|\/\/[^\r\n\u2028\u2029]*|\/\*[\s\S]*?\*\/)*/y;
+    const string = /"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'/y;
+    const identifier = /[A-Za-z_$][\w$]*/y;
+    const scalar = /(?:null|true|false|undefined|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/y;
+    let cursor = start, quotedFiles = 0;
+    function take(pattern) {
+      pattern.lastIndex = cursor;
+      const match = pattern.exec(html);
+      if (!match) return undefined;
+      cursor = pattern.lastIndex;
+      return match[0];
+    }
+    function peek() {
+      take(whitespace);
+      return html[cursor];
+    }
+    function expect(token) {
+      if (peek() !== token) throw invalidMedia();
+      cursor++;
+    }
+    function readValue(depth) {
+      if (depth > 32) throw invalidMedia();
+      const next = peek();
+      if (next === '{' || next === '[') {
+        cursor++;
+        const object = next === '{', close = object ? '}' : ']';
+        const values = [];
+        while (peek() !== close) {
+          let key;
+          if (object) {
+            const quoted = take(string);
+            if (quoted?.[0] === "'" && quoted.includes('\\')) throw invalidMedia();
+            key = quoted ? (isPlayerString(quoted) ? playerString(quoted) : quoted.slice(1, -1)) : take(identifier);
+            if (key === undefined) throw invalidMedia();
+            expect(':');
+          }
+          const value = readValue(depth + 1);
+          if (object) {
+            values.push([key, value]);
+            if (key === 'file' && isPlayerString(value)) quotedFiles++;
+          } else values.push(value);
+          if (peek() === close) break;
+          expect(',');
+        }
+        cursor++;
+        return object ? {fields: values} : values;
+      }
+      const quoted = take(string);
+      if (quoted !== undefined) return quoted;
+      const token = take(scalar);
+      if (token === undefined) throw invalidMedia();
+      if (token === 'null') return null;
+      return token === 'undefined' ? undefined : token;
+    }
+    const object = readValue(0);
+    const bareBlank = /^\{\s*file\s*:\s*""\s*(?:,\s*)?\}$/.test(html.slice(start, cursor));
+    expect(')');
+    expect(';');
+    return {object, bareBlank, quotedFiles, end: cursor};
+  }
+
   Park.register({
     i18n: {
       'zh-Hant': {'中文配音与汉化同人音声，支持多轨字幕': '中文配音與漢化同人音聲，支援多軌字幕', '乙女向': '乙女向', '时长最长': '時長最長', '浏览': '瀏覽', '播放量': '播放量', '随机': '隨機'},
@@ -29,7 +102,7 @@
       ru: {'中文配音与汉化同人音声，支持多轨字幕': 'Китайские и переведённые додзин-аудио с субтитрами для дорожек', '乙女向': 'Отомэ', '时长最长': 'Самые длинные', '浏览': 'Обзор', '播放量': 'Просмотры', '随机': 'Случайно'},
       ar: {'中文配音与汉化同人音声，支持多轨字幕': 'أعمال صوتية صينية ومترجمة مع ترجمة للمقاطع المتعددة', '乙女向': 'أوتومي', '时长最长': 'الأطول', '浏览': 'تصفح', '播放量': 'المشاهدات', '随机': 'عشوائي'},
     },
-    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.8', minAppVersion: '0.13.6',
+    key: 'hentaiasmr', name: 'Hentai ASMR', version: '0.0.9', minAppVersion: '0.13.6',
     type: 'voice', category: 'asmr', color: '#765A80',
     description: '中文配音与汉化同人音声，支持多轨字幕',
     homepage: BASE, domains: ['hentaiasmr.moe'], network: {mode: 'auto', vpnHint: true},
@@ -154,25 +227,41 @@
       }
       const cover = this.cover(doc.querySelector('meta[property="og:image"]')?.getAttribute('content') || preview?.cover || '');
       const description = doc.querySelector('meta[name="description"]')?.getAttribute('content') || '';
-      const parsed = [];
-      const blocks = [...html.matchAll(/playlist\.push\(\s*\{([\s\S]*?)\}\s*\);/g)].map(match => match[1]);
-      if (!blocks.length) {
-        const single = /jwplayer\(\s*["']player["']\s*\)\.setup\(\s*\{([\s\S]*?)\}\s*\);/.exec(html);
-        if (single) blocks.push(single[1]);
+      const parsed = [], blocks = [];
+      const playlist = /playlist\.push\(\s*(?=\{)/g;
+      while (playlist.exec(html)) {
+        const block = readPlayerGroup(html, playlist.lastIndex);
+        blocks.push(block);
+        playlist.lastIndex = block.end;
       }
-      for (const block of blocks) {
-        const files = [...block.matchAll(/\bfile\s*:\s*("(?:\\.|[^"\\])*")/g)].map(value => {
-          try { return JSON.parse(value[1]); } catch (_) { throw Park.error('PARSE', '媒体数据无效'); }
-        });
-        if (!files.length) throw Park.error('PARSE', '媒体数据无效');
-        // 保留单曲空占位的兼容处理。多轨时只跳过仅含空 file 字段的占位。
-        if (pageTitle && files.length === 1 && files[0] === '' &&
-            (blocks.length === 1 || /^\s*file\s*:\s*""\s*(?:,\s*)?$/.test(block))) continue;
-        const source = this.safeMedia(files[0], ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
-        const captions = files.slice(1).map(file => this.safeMedia(file, ['vtt', 'srt', 'lrc']));
-        const foundTitle = /\btitle\s*:\s*("(?:\\.|[^"\\])*")/.exec(block);
-        let name = '';
-        if (foundTitle) try { name = JSON.parse(foundTitle[1]); } catch (_) { throw Park.error('PARSE', '媒体数据无效'); }
+      if (!blocks.length) {
+        const single = /jwplayer\(\s*["']player["']\s*\)\.setup\(\s*(?=\{)/.exec(html);
+        if (single) blocks.push(readPlayerGroup(html, single.index + single[0].length));
+      }
+      for (const {object, bareBlank, quotedFiles} of blocks) {
+        // 主文件只取根对象的 file；只有 tracks 数组直属条目的 file 才是字幕。
+        const files = fields(object, 'file');
+        const file = playerString(files[0]);
+        if (file === '' || files[0] === null) {
+          // 单曲空占位保留详情；多轨仅跳过原有的裸空字段格式。
+          if (file === '' && files.length === 1 && pageTitle &&
+              (bareBlank || (blocks.length === 1 && quotedFiles === 1))) continue;
+          throw unsupportedMedia();
+        }
+        if (files.length !== 1 || file === undefined) throw invalidMedia();
+        const source = this.safeMedia(file, ['mp3', 'm4a', 'wav', 'flac', 'mp4', 'm3u8']);
+        const lists = fields(object, 'tracks'), tracks = lists[0];
+        if (lists.length > 1 || (tracks != null && !Array.isArray(tracks))) throw invalidMedia();
+        const captions = [];
+        for (const track of tracks || []) {
+          if (!track?.fields) throw invalidMedia();
+          const files = fields(track, 'file');
+          if (!files.length) continue;
+          const caption = playerString(files[0]);
+          if (files.length !== 1 || caption === undefined) throw invalidMedia();
+          captions.push(this.safeMedia(caption, ['vtt', 'srt', 'lrc']));
+        }
+        const name = playerString(fields(object, 'title').find(isPlayerString));
         parsed.push({source, captions, name: String(name || 'Track ' + (parsed.length + 1))});
       }
       if (parsed.length > 500) throw Park.error('PARSE', '媒体数据无效');
