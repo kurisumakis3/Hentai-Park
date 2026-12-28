@@ -2,14 +2,14 @@
 {
   "run_id": "20261228-01",
   "task_id": "hentaiasmr-media",
-  "status": "draft_offline_parser_fix_verified_review_pending",
+  "status": "draft_offline_parser_and_numeric_compatibility_verified_review_pending",
   "pr_url": "https://github.com/kurisumakis3/Hentai-Park/pull/2",
   "review_request": "https://github.com/kurisumakis3/Hentai-Park/pull/2#issuecomment-8144493883",
   "previous_review": "https://github.com/kurisumakis3/Hentai-Park/pull/2#issuecomment-8143614361",
   "base_sha": "e9df6b43783740a534580d86b00b71020ef22a54",
-  "previous_pr_head": "1de94a3392a60f859698750ec09d9f9ddd42e47b",
-  "commit_sha": "4d4fa64982e83921bee83ebd1ca60345888603d0",
-  "commit_sha_meaning": "This is the immutable fix commit. The subsequent report commit changes only this report and uses the identical parser and catalog blobs.",
+  "previous_pr_head": "2716363b10d74296aac4e5349f89353f96e7b4f5",
+  "commit_sha": "afda43e410b443ea4dba4ae3cbcb3b2405262746",
+  "commit_sha_meaning": "This is the immutable numeric-compatibility fix commit. The subsequent report commit changes only this report and uses the same parser and catalog blobs.",
   "claims": [
     "assets/sources/hentaiasmr.js",
     "assets/sources/index.json",
@@ -20,12 +20,13 @@
     "assets/sources/index.json",
     "docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md"
   ],
-  "prior_report": "https://github.com/kurisumakis3/Hentai-Park/blob/1de94a3392a60f859698750ec09d9f9ddd42e47b/docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md",
+  "prior_report": "https://github.com/kurisumakis3/Hentai-Park/blob/2716363b10d74296aac4e5349f89353f96e7b4f5/docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md",
   "evidence": [
     "In 0.0.8 a titled page could skip a bare blank and promote a nested quoted file in a separate block with a null primary. Both root playback entry points accepted all four sanitized variants below.",
     "The fixed reader recognizes only a direct root file as the primary. A parsed direct tracks array supplies captions only from the direct file fields on its entries, in their original order. Inert metadata and text never become media or captions. The existing URL and format validation paths are unchanged.",
     "Playlist pushes and the legacy single-player setup share a bounded object literal reader. It consumes the matched group through its own closing delimiter, never executes page script, and rejects broken or ambiguous media groups. A null primary is unsupported; a missing or malformed primary is a parse error. A titled bare blank can still precede or follow a true track, and the original single-empty detail behavior is preserved.",
-    "Source and catalog both move from 0.0.8 to 0.0.9. Relative to the preceding draft the catalog changed exactly one byte (the version digit); all 101 other entries and the remaining hentaiasmr fields are unchanged."
+    "The first parser fix moved both draft script and catalog from 0.0.8 to 0.0.9 (one version digit in the catalog). This compatibility refinement keeps the unpublished 0.0.9 pair synchronized; the catalog blob is byte-identical to that preceding draft.",
+    "An independent recheck found three valid inert numeric-literal inputs that 0.0.7 and 0.0.8 accepted but the first parser-fix draft rejected. The current lexer accepts those forms as opaque data; they are never evaluated, interpreted as filenames, or promoted to primary or subtitle fields."
   ],
   "counterexample": {
     "entry_points": {
@@ -35,7 +36,8 @@
     "source_blobs": {
       "base": "e9ba5077a648ac3f76cc1c7ab30882e20507617e",
       "before": "6affb28c8e2211af616b55ee4d9f7fa3c8fd6093",
-      "fixed": "4dfe9045b980c5333ac8675d2e055e299e234265"
+      "fixed": "e08e945a2de02610fe348f95b9b9a6cf26e595dd",
+      "previous_fix": "4dfe9045b980c5333ac8675d2e055e299e234265"
     },
     "cases": [
       {
@@ -43,28 +45,32 @@
         "html": "<h1>Neutral</h1><script>playlist.push({file:\"\"});playlist.push({file:null,tracks:[{kind:\"captions\",file:\"/caption.mp3\"}]});</script>",
         "base_output": "unsupported",
         "before_output": "caption",
-        "fixed_output": "unsupported"
+        "fixed_output": "unsupported",
+        "previous_fix_output": "unsupported"
       },
       {
         "id": "caption/blank-last",
         "html": "<h1>Neutral</h1><script>playlist.push({file:null,tracks:[{kind:\"captions\",file:\"/caption.mp3\"}]});playlist.push({file:\"\"});</script>",
         "base_output": "unsupported",
         "before_output": "caption",
-        "fixed_output": "unsupported"
+        "fixed_output": "unsupported",
+        "previous_fix_output": "unsupported"
       },
       {
         "id": "metadata/blank-first",
         "html": "<h1>Neutral</h1><script>playlist.push({file:\"\"});playlist.push({file:null,meta:{file:\"/note.mp3\"}});</script>",
         "base_output": "unsupported",
         "before_output": "metadata",
-        "fixed_output": "unsupported"
+        "fixed_output": "unsupported",
+        "previous_fix_output": "unsupported"
       },
       {
         "id": "metadata/blank-last",
         "html": "<h1>Neutral</h1><script>playlist.push({file:null,meta:{file:\"/note.mp3\"}});playlist.push({file:\"\"});</script>",
         "base_output": "unsupported",
         "before_output": "metadata",
-        "fixed_output": "unsupported"
+        "fixed_output": "unsupported",
+        "previous_fix_output": "unsupported"
       }
     ],
     "outputs": {
@@ -152,6 +158,10 @@
       "fixed": {
         "desired_rejections": 4,
         "total": 4
+      },
+      "previous_fix": {
+        "desired_rejections": 4,
+        "total": 4
       }
     }
   },
@@ -211,22 +221,22 @@
   "tests": {
     "environment": "OpenAI cloud Linux, Node v24.24.0. Zero transport calls on base, before and fixed.",
     "exact_replay": {
-      "requirements": "Node 24+, git history in a local checkout, and the separate neutral runner put in the ignored repository-root test/ directory. The report does not contain a runnable harness. No dependencies or live requests.",
-      "file": "test/openghost-pr2-parser.cjs",
-      "bytes": 12382,
-      "sha256": "dd917c08f20c12d464ac0f5a10e76758f25e1d44bfd0e2c9e627d6934f9efae7",
+      "requirements": "Node 24+, Git history in a local checkout, and the separately supplied neutral runner in the ignored repository-root test/ directory. No dependencies, live pages or tracked harness.",
+      "file": "test/openghost-pr2-numeric-replay.cjs",
+      "bytes": 14691,
+      "sha256": "ffda0fe653285d75bd20197f38927ce89ebb38443318c32b437e8f67203a1d0c",
       "commands": {
-        "base": "git show e9df6b43783740a534580d86b00b71020ef22a54:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-parser.cjs base",
-        "before": "git show 1de94a3392a60f859698750ec09d9f9ddd42e47b:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-parser.cjs before",
-        "fixed": "git show 4d4fa64982e83921bee83ebd1ca60345888603d0:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-parser.cjs fixed"
+        "base": "git show e9df6b43783740a534580d86b00b71020ef22a54:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-numeric-replay.cjs base",
+        "before": "git show 1de94a3392a60f859698750ec09d9f9ddd42e47b:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-numeric-replay.cjs before",
+        "previous": "git show 2716363b10d74296aac4e5349f89353f96e7b4f5:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-numeric-replay.cjs previous",
+        "fixed": "git show afda43e410b443ea4dba4ae3cbcb3b2405262746:assets/sources/hentaiasmr.js | node --permission test/openghost-pr2-numeric-replay.cjs fixed"
       },
-      "output": "Prints JSON with the exact method results and counts. Exit 0 means checks for the named source profile matched, including the intentionally recorded pre-fix failure on the before profile. Only fixed runs the full 53-case corpus."
+      "output": "Each profile asserts its recorded observations, including known regressions in earlier profiles. Exit 0 means the selected assertions matched; only the fixed profile meets all 61 desired outcomes."
     },
     "fixed": {
       "historical_20": {
         "passed": 20,
-        "total": 20,
-        "also_reran_the_archived_observer": true
+        "total": 20
       },
       "counterexample": {
         "passed": 4,
@@ -359,6 +369,14 @@
             "PARSE"
           ]
         ]
+      },
+      "numeric_compatibility": {
+        "passed": 3,
+        "total": 3
+      },
+      "numeric_boundaries": {
+        "passed": 5,
+        "total": 5
       }
     },
     "prior_historical_20": [
@@ -397,10 +415,27 @@
       }
     ],
     "static_checks": [
-      "Plugin syntax passed via node --check; Git diff --check printed no whitespace diagnostics.",
-      "The repository's check_pr_sources.mjs passed on an offline Git subset whose pinned and candidate plugin/catalog blobs were verified. The fixture runner is ignored by /test/.",
-      "The 102-entry catalog comparison and single-byte delta passed."
-    ]
+      "The source and three exact positive scripts passed node --check; the script syntax checks do not execute fixture code. The source diff has no whitespace diagnostics.",
+      "The previous round's repository source guard passed on the offline exact-blob Git subset. The /test/ runner stays untracked; the only implementation delta this round is the selected lexing expressions and their key-reader reference.",
+      "The version and all 102 catalog entries are unchanged relative to the preceding unpublished draft."
+    ],
+    "counting": {
+      "preceding_fix": {
+        "assertion_rows": 53,
+        "unique_fixture_html_bodies": 52
+      },
+      "expanded": {
+        "assertion_rows": 61,
+        "unique_fixture_html_bodies": 60
+      },
+      "overlap": [
+        [
+          "genuine-primary/blank-first",
+          "captioned-after-empty"
+        ]
+      ],
+      "summary": "Genuine-primary/blank-first and captioned-after-empty assert the same HTML body in different collections. The 53 original rows still pass. The three compatibility controls and five numeric boundaries add eight distinct bodies. The preceding fix matches 58/61 desired outcomes on the expanded corpus; the final fix matches 61/61. Those counts are assertion rows, not unique inputs."
+    }
   },
   "conflicts": [
     "The older unenumerated independent 24/24 claim remains unverified and is not a result of this run. These four inputs are the independently recorded counterexamples accepted as a reproducible boundary in the preceding OpenGhost verdict.",
@@ -410,6 +445,135 @@
     "Neutral fixtures only in a VM with a page/DOM stub, deterministic IDs, and blocked transport. No live site, account, gate, network media, device, application build or player was used; the test does not establish the condition of any live work or attribute the old v0.0.6 report.",
     "Only the existing static playlist and legacy setup object shapes are in scope; arbitrary JavaScript expressions are not interpreted. No download, moderation or access-control behavior was changed."
   ],
-  "next_action": "Re-review the draft at the fixed parser blob using the offline data. No merge, release or live request in this round."
+  "next_action": "Re-review in draft at the pinned parser blob using the neutral runner. No live request, merge, or release in this round.",
+  "this_round": {
+    "changed_paths": [
+      "assets/sources/hentaiasmr.js",
+      "docs/agent-handoff/runs/20261228-01/hentaiasmr-media.md"
+    ],
+    "parser_scope": "Recognize literal leading-dot decimals and hex values, and unsigned decimal-integer property names. Leave media extraction, URL validation, player wrappers, and other grammar unchanged.",
+    "source_version": "0.0.9",
+    "catalog_version": "0.0.9",
+    "catalog_unchanged": true
+  },
+  "numeric_compatibility": {
+    "finding": "The three exact reviewer HTML inputs below use a real root file with only inert numeric data. The syntax of all three scripts passed Node's compile-only check; only the offline plugin entry points were run.",
+    "cases": [
+      {
+        "id": "legacy-leading-dot-volume",
+        "html": "<h1>Neutral</h1><script>jwplayer(\"player\").setup({file:\"/tone.mp3\", volume:.5});</script>"
+      },
+      {
+        "id": "numeric-metadata-key",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",meta:{1:\"Chapter\"}});</script>"
+      },
+      {
+        "id": "hexadecimal-metadata-value",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",meta:{mask:0x10}});</script>"
+      }
+    ],
+    "version_matrix": [
+      {
+        "profile": "base",
+        "revision": "e9df6b43783740a534580d86b00b71020ef22a54",
+        "outcome": "audio_and_mp3",
+        "desired": 3,
+        "total": 3
+      },
+      {
+        "profile": "before",
+        "revision": "1de94a3392a60f859698750ec09d9f9ddd42e47b",
+        "outcome": "audio_and_mp3",
+        "desired": 3,
+        "total": 3
+      },
+      {
+        "profile": "previous",
+        "revision": "2716363b10d74296aac4e5349f89353f96e7b4f5",
+        "outcome": "parse_error",
+        "desired": 0,
+        "total": 3
+      },
+      {
+        "profile": "fixed",
+        "revision": "afda43e410b443ea4dba4ae3cbcb3b2405262746",
+        "outcome": "audio_and_mp3",
+        "desired": 3,
+        "total": 3
+      }
+    ],
+    "exact_outputs": {
+      "parse_error": {
+        "voiceDirectory": {
+          "error": {
+            "code": "PARSE",
+            "message": "媒体数据无效"
+          }
+        },
+        "videos": {
+          "error": {
+            "code": "PARSE",
+            "message": "媒体数据无效"
+          }
+        }
+      },
+      "audio_and_mp3": {
+        "voiceDirectory": {
+          "value": {
+            "items": [
+              {
+                "id": "fixture/t/00000000000000000000000000000000",
+                "name": "Track 1.mp3",
+                "type": "audio",
+                "subtitleIds": []
+              }
+            ],
+            "hasNext": false
+          }
+        },
+        "videos": {
+          "value": [
+            {
+              "url": "https://fixture.invalid/tone.mp3",
+              "format": "mp3",
+              "label": "原画",
+              "preferred": true,
+              "headers": {
+                "Referer": "https://hentaiasmr.moe/"
+              }
+            }
+          ]
+        }
+      }
+    },
+    "output_schema": "For each successful control, videos uses the returned audio node ID. When voiceDirectory throws, videos uses the empty ID and must report the same error. Static Referer is descriptor metadata; fixture URLs resolve only under the reserved mock origin.",
+    "numeric_boundaries": [
+      {
+        "id": "malformed-leading-dot",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",volume:.});</script>",
+        "outcome": "parse_error"
+      },
+      {
+        "id": "malformed-numeric-key-suffix",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",meta:{1oops:\"Chapter\"}});</script>",
+        "outcome": "parse_error"
+      },
+      {
+        "id": "malformed-hex-prefix",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",meta:{mask:0x}});</script>",
+        "outcome": "parse_error"
+      },
+      {
+        "id": "non-literal-numeric-expression",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:\"/tone.mp3\",volume:.5+1});</script>",
+        "outcome": "parse_error"
+      },
+      {
+        "id": "hex-is-not-a-media-file",
+        "html": "<h1>Neutral</h1><script>playlist.push({file:0x10,tracks:[{file:\"/caption.mp3\"}]});</script>",
+        "outcome": "parse_error"
+      }
+    ]
+  }
 }
 ```
